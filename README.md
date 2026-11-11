@@ -7,6 +7,82 @@ des fichiers statiques déposés à la racine, prêts pour Cloudflare Pages.
 
 ---
 
+## Nouveautés — frise imprimable, déplacer une barre entière (novembre 2026)
+
+**Déplacer une tâche entière sur la frise**
+- Glissez une **barre** : la date de création et l'échéance bougent ensemble, la durée reste la même.
+  Une bulle indique la nouvelle période et le décalage (`15/09/2026 → 23/11/2026 (+4 j)`).
+- L'**extrémité droite** garde son rôle : elle change l'échéance seule.
+- Un simple clic ouvre toujours la fiche (le glisser ne démarre qu'au-delà de 4 px).
+- Un toast « Annuler » permet de revenir en arrière ; la synchronisation suit.
+- Au clavier : barre sélectionnée, `Alt` + `←` / `→` (avec `Maj` : une semaine), `Entrée` valide, `Échap` annule.
+- Les tâches archivées et celles sans échéance ne se déplacent pas en bloc (étirez l'extrémité pour poser une échéance).
+
+**Frise imprimable** — nouveau document dans *Exporter et imprimer* (proposé d'office depuis la vue Frise)
+- A4 paysage, une page : une ligne par tâche, de la création à l'échéance, aux couleurs des statuts.
+- Période : *toutes les tâches* (comme à l'écran), *4 mois*, *6 mois* ou *12 mois* à partir du mois dernier.
+  Les tâches hors période sont comptées dans le sous-titre ; celles qui débordent sont coupées en pointillés.
+- Options : appliquer les filtres actifs, grouper par statut, inclure les archivées (en vert, jusqu'à la clôture).
+- Repères : mois, semaines quand la place le permet, trait orange « Aujourd'hui », losange d'échéance
+  avec sa date, retard hachuré, barre tramée pour les tâches sans échéance, légende.
+
+## Nouveautés — frise interactive, calendrier imprimable, impressions refaites (novembre 2026)
+
+**Frise interactive**
+- Glissez l'extrémité droite d'une barre pour changer l'échéance, à la souris ou au doigt. Une bulle indique la nouvelle date et l'écart (« dim. 22/11/2026 (+3 j) »).
+- Une tâche sans échéance s'étire de la même façon pour en recevoir une.
+- La nouvelle échéance ne peut jamais tomber avant la date de création. Un bouton *Annuler* reste disponible quelques secondes après chaque changement.
+- Au clavier : `Tab` jusqu'à la poignée, flèches gauche et droite (`Maj` pour une semaine), `Entrée` pour valider, `Échap` pour annuler.
+
+**Calendrier imprimable**
+- Nouveau document *Calendrier du mois* dans *Exporter et imprimer* : A4 paysage, au choix du mois.
+- Options : appliquer les filtres actifs, lister les tâches sans échéance sous la grille, inclure les tâches archivées.
+- Depuis la vue Calendrier, l'icône d'impression et `Ctrl+P` proposent directement le mois affiché.
+
+**Impressions refaites à la charte Orange**
+- **Couleurs et fonds imprimés tels quels** (carré TAF, bloc « by Majin », statuts, retards, tags), même si l'option « Graphiques d'arrière-plan » du navigateur est décochée.
+- **En-tête commun** : carré TAF, titre, filet orange, date d'édition. Un pied de page sur chaque document.
+- **Liste** : groupes par statut avec leur couleur, case à cocher à la main, échéance relative en couleur, tags.
+- **Tableau de bord** : les six chiffres clés et les graphiques de l'écran (barres par mois, horizon, top des collaborations), plus les prochaines échéances avec leur statut.
+- **Synthèse REX** : passe en A4 portrait sur deux colonnes, chaque REX dans un encadré, une zone « À retenir pour la suite ». Option *Tenir sur une seule page*, à décocher pour une synthèse longue.
+- **Fiche tâche** : carte d'identité (statut, collaboration, dates, difficulté, tags), sections, liens et captures, zone de réunion à bandeau noir.
+- **Une seule page, vraiment** : la réduction compte désormais dans la mise en page, donc plus de seconde page presque vide.
+
+**Fenêtre « Exporter et imprimer »**
+- Une icône par document.
+- Le format affiche l'orientation (« PDF · A4 paysage »).
+- **Aperçu fidèle** de chaque document, qui suit les options cochées (le calendrier montre les vraies échéances du mois).
+- **Cases à cocher à la charte** : carrées, orange une fois cochées. Elles s'appliquent aussi dans toute l'appli.
+
+---
+
+## Nouveautés — calendrier et frise chronologique (novembre 2026)
+
+Le Kanban est remplacé par deux vues, au choix à côté des filtres : **Liste · Calendrier · Frise**.
+La vue choisie est mémorisée, et les filtres (statut, collaboration, tag, échéance, recherche) s'appliquent aux trois.
+
+**Calendrier**
+- Mois complet, du lundi au dimanche : chaque tâche est posée sur son échéance, avec la couleur de son statut. Les retards sont en orange.
+- **Glisser une tâche sur un autre jour** change son échéance. Un bouton *Annuler* reste disponible quelques secondes.
+- Le panneau **Sans échéance** liste les tâches à planifier : il suffit de les glisser sur un jour.
+- Un clic sur un jour affiche ses tâches sous la grille. *+ Tâche pour ce jour* ou un double-clic crée une tâche avec cette échéance.
+- Les flèches du clavier passent d'un jour à l'autre. *Aujourd'hui* ramène au jour courant.
+- Option *Afficher les tâches archivées* : elles apparaissent barrées, au jour de leur clôture.
+- Sur téléphone, des carrés de couleur remplacent les intitulés et le détail s'affiche sous la grille.
+
+**Frise chronologique**
+- Une ligne par tâche, regroupée par statut. La barre va de la création à l'échéance, un losange marque l'échéance et un trait orange marque aujourd'hui.
+- Les retards prolongent la barre en hachuré orange jusqu'à aujourd'hui. Une tâche sans échéance est une barre ouverte jusqu'à aujourd'hui.
+- Trois échelles : **Semaines**, **Mois**, **Trimestres** (l'échelle est mémorisée). La frise s'ouvre centrée sur aujourd'hui.
+- Option *Afficher les tâches archivées*, de la création à la clôture, en vert.
+- Un clic sur une ligne ou une barre ouvre la fiche.
+
+**Autres changements**
+- Le bouton *Imprimer* de l'onglet Archives est retiré. La *Synthèse REX* reste, et *Exporter et imprimer* (`Ctrl+P`) propose toujours tous les documents.
+- Correction : le filtre « Échéance » et le champ « Date d'échéance » de la fiche portaient le même identifiant, et l'étiquette du champ visait le filtre.
+
+---
+
 ## Nouveautés — refonte de l'interface (octobre 2026)
 
 Nouvelle présentation, fidèle à la maquette « TAF — refonte » :
@@ -25,7 +101,7 @@ Nouvelle présentation, fidèle à la maquette « TAF — refonte » :
   - panneau latéral, statut en boutons, tags en étiquettes (Entrée ou virgule pour ajouter) ;
   - difficulté à côté de la date ;
   - bouton d'impression de la fiche.
-- **Kanban** : colonnes grises soulignées de la couleur du statut, cartes avec tags, initiales et échéance relative.
+- **Kanban** : remplacé en novembre 2026 par le calendrier et la frise chronologique (voir plus haut).
 - **Archives**
   - chaque REX en carte à deux colonnes : contexte à gauche (durée, échéance tenue ou dépassée, difficulté), REX à droite ;
   - nouveau filtre **REX à rédiger** ;
@@ -64,7 +140,7 @@ Rien ne change dans les données : même clé `pic-majin:v1`, mêmes tables D1.
   - sur téléphone, boutons **Photo** et **Galerie** ;
   - les images sont réduites et compressées en WebP (environ 100 à 300 Ko) et rangées dans le navigateur (IndexedDB, pas `localStorage`) ;
   - clic sur une vignette pour l'agrandir ou la télécharger.
-- **Indicateurs** dans le tableau, les fiches mobiles et le Kanban : icône lien + nombre, icône image + nombre.
+- **Indicateurs** dans le tableau, les fiches mobiles et le détail du jour du calendrier : icône lien + nombre, icône image + nombre.
 - **REX avant / après**
   - dans la fiche d'une tâche archivée, marquez une capture *Avant* et une *Après* ;
   - elles s'affichent sur la carte d'archive, dans la Synthèse REX et sur son impression.
@@ -88,7 +164,7 @@ Rien ne change dans les données : même clé `pic-majin:v1`, mêmes tables D1.
 | `index.html` | modifié : nouvelle structure (refonte), module, fenêtre d'export |
 | `app.js` | modifié : refonte des écrans, mode sombre, fenêtre d'export, fiche imprimable, pièces jointes, synchro R2 |
 | `styles.css` | **réécrit** : nouvelle charte écran clair / sombre ; ouverture animée et impressions conservées |
-| `sw.js` | modifié : nouveaux fichiers dans le cache hors ligne, version `taf-majin-v15` |
+| `sw.js` | modifié : nouveaux fichiers dans le cache hors ligne, version `taf-majin-v17` |
 | `_headers` | modifié : `js/*` et `css/*` jamais mis en cache |
 | `functions/api/[[path]].js` | modifié : route `/api/captures/:id` (R2), `r2` dans `/api/ping` |
 | `css/taf-pieces-jointes.css` | **nouveau** |
@@ -186,6 +262,7 @@ obligatoire : une ligne sans sujet est ignorée et signalée.
 | `Tab` | Cellule suivante |
 | `Échap` | Annuler la saisie / fermer un panneau |
 | `Ctrl` + `P` | Exporter et imprimer (la fiche ouverte, sinon le document de l'onglet en cours) |
+| `Alt` + `←` / `→` | Frise : décaler la tâche sélectionnée d'un jour (`Maj` : une semaine), `Entrée` pour valider |
 | `Échap` | Passer l'ouverture animée |
 
 ---
