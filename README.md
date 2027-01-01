@@ -7,6 +7,29 @@ des fichiers statiques déposés à la racine, prêts pour Cloudflare Pages.
 
 ---
 
+## Nouveautés — jalons, statut par glisser-déposer, ligne de charge (janvier 2027)
+
+**Jalons**
+- Section *Jalons* dans la fiche d'une tâche : un intitulé, une date, une case « atteint ».
+- Sur la frise : un losange clair par jalon, vert une fois atteint. Glissez-le pour changer sa date (*Annuler* disponible).
+- Décaler une barre entière décale aussi ses jalons, sauf ceux déjà atteints.
+- Tâche récurrente : les jalons sont reportés avec l'échéance. Tâche dupliquée : seuls les jalons à venir sont repris.
+- Imprimés sur la frise (date et intitulé sous la barre) et sur la fiche tâche.
+
+**Changer le statut depuis la frise**
+- Glissez une barre dans un autre groupe : le groupe visé s'encadre en orange, *Annuler* reste disponible.
+- Un geste ne change qu'une chose : déposer dans un autre groupe ne touche jamais aux dates.
+- Les groupes vides restent affichés pour servir de zone de dépôt (sauf si un filtre de statut est actif).
+- Au clavier : barre sélectionnée, `Alt` + `↑` / `↓`, puis `Entrée` (ou `Échap`).
+
+**Ligne de charge**
+- Sous la frise, le nombre de tâches ouvertes chaque semaine, calé sur la même échelle. Le pic à venir est en orange.
+- Elle compte les tâches affichées : elle suit donc les filtres et la case *Afficher les tâches archivées*.
+- Une tâche en retard ou sans échéance compte jusqu'à la semaine en cours, comme sa barre.
+- Case *Ligne de charge* pour la masquer, et option équivalente à l'impression.
+
+Données : un champ `jalons` s'ajoute aux tâches. Même clé de stockage, aucune migration D1.
+
 ## Nouveautés — frise imprimable, déplacer une barre entière (novembre 2026)
 
 **Déplacer une tâche entière sur la frise**
@@ -262,6 +285,7 @@ obligatoire : une ligne sans sujet est ignorée et signalée.
 | `Tab` | Cellule suivante |
 | `Échap` | Annuler la saisie / fermer un panneau |
 | `Ctrl` + `P` | Exporter et imprimer (la fiche ouverte, sinon le document de l'onglet en cours) |
+| `Alt` + `↑` / `↓` | Frise : changer le statut de la tâche sélectionnée, `Entrée` pour valider |
 | `Alt` + `←` / `→` | Frise : décaler la tâche sélectionnée d'un jour (`Maj` : une semaine), `Entrée` pour valider |
 | `Échap` | Passer l'ouverture animée |
 
