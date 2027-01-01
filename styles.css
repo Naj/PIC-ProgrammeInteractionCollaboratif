@@ -1463,3 +1463,78 @@ body:has(.fr-row.is-moving){cursor:grabbing;user-select:none}
 .pv-flab{height:3px;background:#BBBBBB;width:80%}
 .pv-ftrack{position:relative;height:6px}
 .pv-ftrack i{position:absolute;top:0;bottom:0}
+
+/* ============================================================
+   Frise : jalons, changement de statut, ligne de charge
+   ============================================================ */
+.fr-k.is-jal{width:10px;height:10px;background:var(--bg);border:2px solid var(--strong);transform:rotate(45deg)}
+.fr-k.is-jal.is-fait{background:var(--o-green)}
+.fr-jalon{position:absolute;top:50%;width:20px;height:20px;margin:-10px 0 0 -10px;z-index:3;cursor:pointer;touch-action:none}
+.fr-jalon[data-jalon]{cursor:ew-resize}
+.fr-jalon::before{content:"";position:absolute;left:4px;top:4px;width:12px;height:12px;background:var(--bg);border:2px solid var(--strong);transform:rotate(45deg)}
+.fr-jalon.is-fait::before{background:var(--o-green)}
+.fr-jalon:hover::before,.fr-row.is-jalon .fr-jalon:focus::before{background:var(--o-yellow)}
+.fr-jalon:focus-visible{outline:2px solid var(--o-orange);outline-offset:0}
+.fr-jl{
+  position:absolute;left:4px;top:18px;font-size:11px;line-height:14px;color:var(--text);pointer-events:none;
+  text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.fr-row.is-dragging .fr-jl{visibility:hidden}
+
+.fr-opts .fr-astuce{flex:1 1 420px}
+.fr-zone.is-vide .fr-grp{min-height:36px}
+.fr-zone.is-vide .fr-label{color:var(--text-2)}
+.fr-zone.is-cible{outline:2px solid var(--o-orange);outline-offset:-2px;position:relative}
+.fr-zone.is-cible .fr-grp .fr-label,.fr-zone.is-cible .fr-grp .fr-track{background-color:var(--hover)}
+.fr-row.is-statut .fr-bar{z-index:6;opacity:.9}
+.fr-row.is-statut .fr-ech,.fr-row.is-statut .fr-retard,.fr-row.is-statut .fr-grip,.fr-row.is-statut .fr-jalon{opacity:.25}
+
+.fr-charge{display:flex;position:sticky;bottom:0;z-index:4;background:var(--bg);border-top:2px solid var(--strong);height:62px}
+.fr-charge .fr-label{flex-direction:column;align-items:flex-start;justify-content:center;gap:0}
+.fr-charge .fr-track{background-image:none}
+.ch-svg{display:block}
+.ch-aire{fill:var(--line)}
+.ch-pic{fill:var(--o-orange)}
+.ch-ligne{fill:none;stroke:var(--strong);stroke-width:2}
+.ch-auj{stroke:var(--o-orange);stroke-width:2}
+.ch-svg text{font-size:11px;font-weight:700;fill:var(--text);text-anchor:middle}
+.ch-hit{fill:transparent}
+.ch-hit:hover{fill:var(--strong);fill-opacity:.1}
+
+/* Fiche : liste des jalons */
+.jal-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.jal-item{display:grid;grid-template-columns:auto minmax(0,1fr) 150px 92px 32px;gap:8px;align-items:center}
+.jal-item > span{justify-self:start;font-size:12px;white-space:nowrap}
+.jal-ok{color:var(--text-2)}
+.jal-add{display:grid;grid-template-columns:minmax(0,1fr) 150px auto;gap:8px;margin-top:6px}
+.jal-add .jal-btn{height:auto;min-height:44px}
+@media(max-width:720px){
+  .jal-item{grid-template-columns:auto minmax(0,1fr) 32px}
+  .jal-item input[type=text]{grid-column:2;grid-row:1}
+  .jal-item .note-x{grid-column:3;grid-row:1}
+  .jal-item input[type=date]{grid-column:2;grid-row:2}
+  .jal-item > span{grid-column:2;grid-row:3}
+  .jal-add{grid-template-columns:minmax(0,1fr) auto}
+  .jal-add input[type=text]{grid-column:1 / -1}
+}
+
+/* Frise imprimée */
+.pf-jalon{position:absolute;top:4.5px;width:8px;height:8px;margin-left:-4px;box-sizing:border-box;background:#FFFFFF;border:1.2pt solid #000000;transform:rotate(45deg);z-index:3}
+.pf-jalon.is-fait{background:#50BE87}
+.pf-jl{position:absolute;font-size:6pt;line-height:10px;color:#000000;white-space:nowrap;background:#FFFFFF;z-index:3}
+.pf-leg i.pf-k-jal{box-sizing:border-box;width:6pt;height:6pt;background:#FFFFFF;border:1.2pt solid #000000;transform:rotate(45deg)}
+.pf-leg i.pf-k-jal.is-fait{background:#50BE87}
+.pf-charge{margin-top:6pt;border-top:1pt solid #000000;border-bottom:.5pt solid #000000}
+.pf-plot{display:block;height:52px}
+.pf-charge .pf-pic{font-weight:700;color:#000000}
+.pf-plot .ch-aire{fill:#DDDDDD}
+.pf-plot .ch-pic,.pf-plot .ch-auj{fill:#FF7900}
+.pf-plot .ch-ligne{stroke:#000000;stroke-width:1.5}
+.pf-plot .ch-auj{stroke:#FF7900}
+.pf-plot text{font-size:6.5pt;fill:#000000}
+.pv-ftrack b{position:absolute;top:1px;width:4px;height:4px;margin-left:-2px;background:#FFFFFF;border:1px solid #000000;transform:rotate(45deg)}
+.pv-charge{display:flex;flex:none;align-items:flex-end;gap:0;height:16px;margin:4px 0 0 28%;border-bottom:1px solid #000000}
+.pv-charge i{flex:1;background:#DDDDDD;border-top:1px solid #000000}
+.pv-charge i.is-pic{background:#FF7900}
+.pv-body:has(.pv-charge){display:flex;flex-direction:column;min-height:0}
+.pv-body:has(.pv-charge) .pv-frise{flex:0 1 auto;min-height:0;overflow:hidden}

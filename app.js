@@ -35,6 +35,7 @@ const DEFAULT_SETTINGS = {
   friseZoom:"mois",      // semaine | mois | trimestre
   calArchives:false,     // calendrier : afficher les tâches archivées
   friseArchives:false,   // frise : afficher les tâches archivées
+  friseCharge:true,      // frise : ligne de charge (tâches ouvertes par semaine)
   theme:"auto",          // auto | clair | sombre
   closedGroups:{}        // groupes de statut repliés dans la liste
 };
@@ -47,6 +48,7 @@ function taskDefaults() {
     score:null,          // 1-5 étoiles, posé à l'archivage
     recurrence:null,     // null | { freq:"semaine"|"mois"|"trimestre", count:0 }
     linkedTo:[],         // [id, id, …]
+    jalons:[],           // [{id,titre,date,fait}] — dates clés affichées sur la frise
     comments:[],         // [{id,texte,at,updatedAt}] — stocké localement, sync par D1
     shareToken:null      // token de partage lecture seule
   };
@@ -134,6 +136,11 @@ function svgSpan(cls, svg, label) {
    est active et le bucket R2 relié, les envoie sur Cloudflare R2. */
 const PJ = () => (window.TAF && window.TAF.piecesJointes) ? window.TAF : null;
 const aDesPJ = t => !!((t.liens || []).length || (t.captures || []).length);
+const aDuContenu = t => aDesPJ(t) || (t.jalons || []).length > 0;
+/* Jalons datés, du plus ancien au plus lointain */
+const jalonsDe = t => (t.jalons || []).filter(j => j && j.date).slice().sort((a, b) => a.date.localeCompare(b.date));
+/* Copie des jalons pour une nouvelle tâche : nouveaux identifiants, à refaire, décalés si besoin */
+const copierJalons = (t, jours) => jalonsDe(t).map(j => ({ ...j, id: uid(), fait:false, date: jours ? ajoutJours(j.date, jours) : j.date }));
 /* Copie des liens avec de nouveaux identifiants (duplication, récurrence) */
 const copierLiens = liens => (liens || []).map(l => ({ ...l, id: uid() }));
 
@@ -192,7 +199,7 @@ function pruneEmptyTasks() {
   const keys = ["sujet", "collaboration", "objectif", "echeance", "action", "commentaire", "rex"];
   let n = 0;
   live().forEach(t => {
-    if (keys.every(k => !String(t[k] || "").trim()) && !aDesPJ(t)) {
+    if (keys.every(k => !String(t[k] || "").trim()) && !aDuContenu(t)) {
       t.deleted = true;
       t.deletedAt = new Date().toISOString();
       touch(t);
@@ -648,6 +655,7 @@ function duplicateTask(id) {
     comments: [],
     linkedTo: [],
     liens: copierLiens(src.liens),
+    jalons: copierJalons(src, 0).filter(j => j.date >= todayISO()),   // la copie démarre aujourd'hui
     captures: [],            // recopiées juste après, avec leurs propres identifiants
     notifiedFor: undefined,
     createdAt: now,
@@ -692,6 +700,7 @@ function archiveTask(id, sourceEl) {
     const steps = { semaine:7, mois:30, trimestre:91 };
     base.setDate(base.getDate() + (steps[t.recurrence.freq] || 7));
     next.echeance = todayISO(base);
+    next.jalons = copierJalons(t, steps[t.recurrence.freq] || 7);   // les jalons suivent la nouvelle échéance
     next.date = todayISO();
     next.recurrence = { ...t.recurrence, count:(t.recurrence.count||0) + 1 };
     data.tasks.unshift(next);
@@ -841,6 +850,7 @@ function openSheet(id, opts) {
   /* Colonnes éventuellement ajoutées plus tard */
   cols().filter(c => !ordre.includes(c.key)).forEach(c => body.appendChild(sheetField(t, c, false)));
 
+  buildSheetJalons(t, body);
   buildSheetPJ(t, body);
 
   body.appendChild(el("div", { class:"sheet-divider" }, "Compléments"));
@@ -895,6 +905,65 @@ function sheetField(t, c, half) {
     majBadge();
   });
   return wrap;
+}
+
+/* Jalons : dates clés de la tâche (comité, livraison…), posées en losanges sur la frise */
+let jalonEnAttente = null;     // valide une saisie complète restée sans clic sur « Ajouter »
+function buildSheetJalons(t, body) {
+  body.appendChild(el("div", { class:"sheet-divider" }, "Jalons"));
+  const wrap = el("div", { class:"form-field jal-field" });
+  const ul = el("ul", { class:"jal-list" });
+  const change = () => { touch(t); save(); queueSync(); };
+
+  const rendre = () => {
+    ul.innerHTML = "";
+    const liste = jalonsDe(t);
+    liste.forEach(j => {
+      const li = el("li", { class:"jal-item" + (j.fait ? " is-fait" : "") });
+      const ck = el("input", { type:"checkbox", "aria-label":`Jalon « ${j.titre} » atteint`, title:"Jalon atteint" });
+      ck.checked = !!j.fait;
+      const ti = el("input", { type:"text", "aria-label":"Intitulé du jalon", maxlength:"80" });
+      ti.value = j.titre;
+      const da = el("input", { type:"date", "aria-label":`Date du jalon « ${j.titre} »` });
+      da.value = j.date;
+      const rel = el("span");
+      const maj = () => {
+        const r = j.fait ? null : relOf(j.date);
+        rel.className = r ? r.cls : "jal-ok";
+        rel.textContent = r ? (r.k === "late" ? "date passée" : r.label) : "atteint";
+      };
+      maj();
+      ck.addEventListener("change", () => { j.fait = ck.checked; li.classList.toggle("is-fait", j.fait); change(); maj(); });
+      ti.addEventListener("input", () => { j.titre = ti.value.trim() || "Jalon"; change(); });
+      da.addEventListener("change", () => { if (!da.value) { da.value = j.date; return; } j.date = da.value; change(); maj(); });
+      const rm = el("button", { type:"button", class:"note-x", title:"Retirer le jalon", "aria-label":`Retirer le jalon « ${j.titre} »` }, "✕");
+      rm.addEventListener("click", () => { t.jalons = (t.jalons || []).filter(x => x.id !== j.id); change(); rendre(); nt.focus(); });
+      li.append(ck, ti, da, rel, rm);
+      ul.appendChild(li);
+    });
+    if (!liste.length) ul.appendChild(el("li", { class:"cfg-note" }, "Aucun jalon. Ajoutez les dates clés : elles apparaissent en losanges sur la frise."));
+  };
+
+  const add = el("div", { class:"jal-add" });
+  const nt = el("input", { type:"text", id:"j-titre", placeholder:"Comité, livraison, recette…", "aria-label":"Intitulé du nouveau jalon", maxlength:"80", list:"jalons-connus", autocomplete:"off" });
+  const nd = el("input", { type:"date", id:"j-date", "aria-label":"Date du nouveau jalon" });
+  const dl = el("datalist", { id:"jalons-connus" });
+  [...new Set(["Comité", "Livraison", "Recette", "Réunion", ...live().flatMap(x => (x.jalons || []).map(j => j.titre))])]
+    .forEach(v => dl.appendChild(el("option", { value:v })));
+  const bt = el("button", { type:"button", class:"ghost-btn jal-btn" }, "Ajouter");
+  const ajouter = () => {
+    if (!nd.value) { nd.focus(); return; }
+    t.jalons = [...(t.jalons || []), { id:uid(), titre:nt.value.trim() || "Jalon", date:nd.value, fait:false }];
+    nt.value = ""; nd.value = "";
+    change(); rendre(); nt.focus();
+  };
+  bt.addEventListener("click", ajouter);
+  [nt, nd].forEach(i => i.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); ajouter(); } }));
+  jalonEnAttente = () => { if (nt.value.trim() && nd.value) ajouter(); };
+  add.append(nt, nd, bt, dl);
+  rendre();
+  wrap.append(ul, add);
+  body.appendChild(wrap);
 }
 
 /* Statut en boutons, comme dans le filtre de la liste */
@@ -979,10 +1048,11 @@ function sheetTags(t) {
 
 /* Validation : une nouvelle tâche restée entièrement vide est abandonnée */
 function validateSheet() {
+  if (jalonEnAttente) jalonEnAttente();
   const t = data.tasks.find(x => x.id === sheetId);
   if (t && sheetIsNew) {
     const keys = ["sujet","collaboration","objectif","echeance","action","commentaire","rex"];
-    if (keys.every(k => !String(t[k] || "").trim()) && !aDesPJ(t)) {
+    if (keys.every(k => !String(t[k] || "").trim()) && !aDuContenu(t)) {
       t.deleted = true; t.deletedAt = new Date().toISOString(); touch(t);
       save(); queueSync();
       closeSheet();
@@ -994,6 +1064,7 @@ function validateSheet() {
   closeSheet();
 }
 function closeSheet() {
+  if (jalonEnAttente) { jalonEnAttente(); jalonEnAttente = null; }
   demonterPJ();
   $("#sheet-backdrop").hidden = true;
   document.body.style.overflow = "";
@@ -1524,7 +1595,7 @@ function buildPrintCalendrier(opts) {
    Une ligne par tâche, de la création à l'échéance, groupée par statut.
    Période : « auto » = la même que l'écran, sinon 4, 6 ou 12 mois à partir du mois dernier. */
 function buildPrintFrise(opts) {
-  const o = { periode:"auto", filtres:true, grouper:true, archives:false, ...(opts || {}) };
+  const o = { periode:"auto", filtres:true, grouper:true, archives:false, jalons:true, charge:true, ...(opts || {}) };
   const area = $("#print-area");
   const today = todayISO();
   const court = iso => iso.slice(8, 10) + "/" + iso.slice(5, 7);
@@ -1560,6 +1631,7 @@ function buildPrintFrise(opts) {
       const fin = b.retard ? today : b.fin;
       if (b.deb < min) min = b.deb;
       if (fin > max) max = fin;
+      if (o.jalons) jalonsDe(b.t).forEach(j => { if (j.date < min) min = j.date; if (j.date > max) max = j.date; });
     }));
     if (ecartJours(min, today) > 400) min = ajoutJours(today, -400);
     if (ecartJours(today, max) > 400) max = ajoutJours(today, 400);
@@ -1627,9 +1699,26 @@ function buildPrintFrise(opts) {
       const fx = b.retard && tx != null ? tx + PX / 2 : fin;
       const dt = b.ech ? court(b.ech) : b.arch ? court(b.fin) : "";
       if (dt && !coupeD) piste += fx > W - 34 ? `<span class="pf-dt is-in" style="right:${px(W - l + 3)}">${dt}</span>` : `<span class="pf-dt" style="left:${px(fx + 5)}">${dt}</span>`;
-      lignes += `<div class="pf-row${b.arch ? " is-arch" : ""}"><span class="pf-lab"><b>${esc(t.sujet || "Sans sujet")}</b><small>${esc(sous)}</small></span><span class="pf-track">${piste}</span></div>`;
+      /* Jalons : losange sur la barre, date et intitulé dessous, sur autant de niveaux qu'il en faut */
+      const niveaux = [];
+      if (o.jalons) jalonsDe(t).filter(j => j.date >= min && j.date <= max).forEach(j => {
+        const jx = x(j.date) + PX / 2;
+        const nom = court(j.date) + " " + (j.titre.length > 32 ? j.titre.slice(0, 31) + "…" : j.titre);
+        const lg = nom.length * 4.6 + 4;
+        const de = jx + lg > W ? Math.max(0, W - lg) : Math.max(0, jx - 4);
+        let n = niveaux.findIndex(v => v.every(([p, q]) => de >= q + 4 || de + lg <= p - 4));
+        if (n < 0) n = niveaux.push([]) - 1;
+        niveaux[n].push([de, de + lg]);
+        piste += `<span class="pf-jalon${j.fait ? " is-fait" : ""}" style="left:${px(jx)}"></span><span class="pf-jl" style="left:${px(de)};top:${16 + n * 10}px">${esc(nom)}</span>`;
+      });
+      const haut = niveaux.length ? ` style="height:${18 + niveaux.length * 10}px"` : "";
+      lignes += `<div class="pf-row${b.arch ? " is-arch" : ""}"><span class="pf-lab"><b>${esc(t.sujet || "Sans sujet")}</b><small>${esc(sous)}</small></span><span class="pf-track"${haut}>${piste}</span></div>`;
     });
   });
+
+  const sem = o.charge && nbT ? chargeHebdo(groupes.flatMap(g => g.items), min, max, today) : null;
+  const charge = sem ? `<div class="pf-row pf-charge"><span class="pf-lab"><b>Charge</b><small>Tâches ouvertes par semaine</small>${picTexte(sem) ? `<small class="pf-pic">${esc(picTexte(sem))}</small>` : ""}</span><span class="pf-plot">${svgCharge(sem, min, PX, W, 52, today)}</span></div>` : "";
+  const aJalons = o.jalons && groupes.some(g => g.items.some(b => jalonsDe(b.t).some(j => j.date >= min && j.date <= max)));
 
   const f = o.filtres ? filtresTexte() : [];
   const nbLate = groupes.reduce((n, g) => n + g.items.filter(b => b.retard).length, 0);
@@ -1643,11 +1732,12 @@ function buildPrintFrise(opts) {
     (nbT ? `<div class="pf" style="--lab:${LAB}px;--w:${W}px">
       <div class="pf-head"><span class="pf-lab pf-corner">Tâche</span><span class="pf-axis"><span class="pf-r-mois">${mois}</span>${
         semaines || tx != null ? `<span class="pf-r-sem">${semaines}${tx != null ? `<b class="pf-auj" style="left:${px(tx)}">Aujourd'hui</b>` : ""}</span>` : ""}</span></div>
-      <div class="pf-body"><div class="pf-grille">${grille}</div>${lignes}</div>
+      <div class="pf-body"><div class="pf-grille">${grille}</div>${lignes}</div>${charge}
     </div>` : `<p class="pd-muted">Aucune tâche sur cette période.</p>`) +
     `<div class="pd-leg pf-leg">${(o.grouper ? [] : STATUT_ORDER).map(k => `<span><i style="background:${PCOUL[k]}"></i>${esc(STATUTS[k].label)}</span>`).join("")}${
       !o.grouper && o.archives ? `<span><i style="background:${PCOUL.archivee}"></i>Archivée</span>` : ""}` +
       `<span><i class="pf-k-bar"></i>De la création à l'échéance</span><span><i class="pf-k-ech"></i>Échéance</span>` +
+      (aJalons ? `<span><i class="pf-k-jal"></i>Jalon</span><span><i class="pf-k-jal is-fait"></i>Jalon atteint</span>` : "") +
       `<span><i class="pf-k-retard"></i>Retard</span><span><i class="pf-k-sans"></i>Sans échéance (jusqu'à aujourd'hui)</span>` +
       `<span><i class="pf-k-auj"></i>Aujourd'hui</span></div>` +
     P.foot("Frise chronologique · " + per) + `</div>`;
@@ -1693,6 +1783,8 @@ function buildPrintFiche(t, opts) {
   html += sec(labelOf("objectif"), para(t.objectif));
   html += sec(labelOf("action"), para(t.action));
   html += sec(labelOf("commentaire"), para(t.commentaire));
+  const jal = jalonsDe(t);
+  html += sec("Jalons", jal.map(j => `<p class="pd-jl"><b>${esc(frDate(j.date))}</b> ${esc(j.titre)}${j.fait ? " · atteint" : ""}</p>`).join(""));
   if (o.journal) html += sec("Journal de bord", journal.length
     ? journal.map(c => `<p class="pd-jl"><b>${esc(frDate(c.at.slice(0, 10)))}</b> ${esc(c.texte)}</p>`).join("")
     : `<p class="pd-muted">Aucune entrée pour l'instant.</p>`);
@@ -2874,7 +2966,7 @@ const exp = {
   doc:"liste", fmt:"pdf", tache:null,
   liste:{ filtres:true, grouper:true, notes:true, blancs:true, unePage:true },
   cal:{ mois:null, filtres:true, archives:false, sansDate:true },
-  frise:{ periode:"auto", filtres:true, grouper:true, archives:false },
+  frise:{ periode:"auto", filtres:true, grouper:true, jalons:true, charge:true, archives:false },
   bord:{ prochaines:true, points:false },
   synth:{ contexte:true, journal:true, vides:true, captures:true, unePage:true },
   fiche:{ reunion:true, journal:true, pj:true },
@@ -3012,6 +3104,8 @@ function renderExport() {
     titre("Contenu");
     chk("filtres", "Appliquer les filtres actifs", f.length ? f.join(", ") : "Aucun filtre en cours");
     chk("grouper", "Grouper par statut");
+    chk("jalons", "Afficher les jalons", "Date et intitulé sous chaque barre");
+    chk("charge", "Ajouter la ligne de charge", "Tâches ouvertes par semaine, sous la frise");
     chk("archives", "Inclure les tâches archivées", "De la création à la clôture, en vert");
   } else if (cur.k === "bord") {
     titre("Contenu");
@@ -3124,16 +3218,17 @@ function apercuDoc(k) {
     corps = g + `</div>` + (exp.cal.sansDate ? `<div class="pv-row" style="margin-top:3px"><span style="width:60%"></span></div>` : "");
   } else if (k === "frise") {
     const src = (exp.frise.filtres ? filteredActives() : actives()).slice(0, 12);
+    if (exp.frise.grouper) src.sort((a, b) => STATUT_ORDER.indexOf(a.statut || "en-cours") - STATUT_ORDER.indexOf(b.statut || "en-cours"));
     let r = `<div class="pv-frise"><i class="pv-now"></i>`;
     let groupe = "";
     src.forEach((t, i) => {
       const st = t.statut || "en-cours";
       if (exp.frise.grouper && st !== groupe) { groupe = st; r += `<div class="pv-fgrp"><i style="background:${PCOUL[st]}"></i><span></span></div>`; }
       const l = 4 + (i * 13) % 30, w = 18 + (i * 23) % 45;
-      r += `<div class="pv-frow"><span class="pv-flab"></span><span class="pv-ftrack"><i style="left:${l}%;width:${w}%;background:${t.echeance ? PCOUL[st] : "transparent"};${t.echeance ? "" : "box-shadow:inset 0 0 0 1px " + PCOUL[st]}"></i></span></div>`;
+      r += `<div class="pv-frow"><span class="pv-flab"></span><span class="pv-ftrack"><i style="left:${l}%;width:${w}%;background:${t.echeance ? PCOUL[st] : "transparent"};${t.echeance ? "" : "box-shadow:inset 0 0 0 1px " + PCOUL[st]}"></i>${exp.frise.jalons && jalonsDe(t).length ? `<b style="left:${l + w / 2}%"></b>` : ""}</span></div>`;
     });
     if (exp.frise.archives) r += `<div class="pv-frow"><span class="pv-flab"></span><span class="pv-ftrack"><i style="left:2%;width:30%;background:#50BE87"></i></span></div>`;
-    corps = r + `</div>`;
+    corps = r + `</div>` + (exp.frise.charge && src.length ? `<div class="pv-charge">${[30, 45, 60, 85, 100, 70, 40, 25].map(h => `<i${h === 100 ? ' class="is-pic"' : ""} style="height:${h}%"></i>`).join("")}</div>` : "");
   } else if (k === "bord") {
     corps = `<div class="pv-kpis">${["", "is-late", "", "is-blocked", "", "is-rate"].map(c => `<i class="${c}"></i>`).join("")}</div>
       <div class="pv-g3">
@@ -3243,17 +3338,87 @@ function deplacerEcheance(id, iso) {
   });
 }
 
-/* Décaler une tâche entière : la création et l'échéance bougent ensemble, la durée reste la même */
+/* Changement de statut en déposant une barre de la frise dans un autre groupe */
+function changerStatut(id, st) {
+  const t = data.tasks.find(x => x.id === id);
+  if (!t || t.archived || !STATUTS[st]) return;
+  const avant = t.statut || "en-cours";
+  if (avant === st) return;
+  const poser = v => { t.statut = v; touch(t); save(); queueSync(); renderView(); renderBoard(); };
+  poser(st);
+  toast(`« ${t.sujet || "Tâche"} » : ${STATUTS[avant].label} → ${STATUTS[st].label}.`, "ok", "Annuler", () => poser(avant));
+}
+function deplacerJalon(id, jid, iso) {
+  const t = data.tasks.find(x => x.id === id);
+  const j = t && (t.jalons || []).find(x => x.id === jid);
+  if (!j || j.date === iso) return;
+  const avant = j.date;
+  const poser = v => {
+    /* On relit le jalon : une synchro a pu remplacer l'objet entre-temps. */
+    const c = (t.jalons || []).find(x => x.id === jid);
+    if (!c) return;
+    c.date = v; touch(t); save(); queueSync(); renderView();
+  };
+  poser(iso);
+  toast(`Jalon « ${j.titre} » : ${frDate(iso)}.`, "ok", "Annuler", () => poser(avant));
+}
+
+/* ---------- Ligne de charge : tâches ouvertes par semaine ----------
+   On compte les barres affichées qui touchent la semaine (lundi à dimanche),
+   retard compris. Le pic ne se cherche qu'à partir de la semaine en cours. */
+function chargeHebdo(barres, min, max, today) {
+  const sem = [];
+  for (let l = ajoutJours(min, -((dateDe(min).getDay() + 6) % 7)); l <= max; l = ajoutJours(l, 7)) {
+    const d = ajoutJours(l, 6);
+    sem.push({ lundi:l, dim:d, n: barres.filter(b => b.deb <= d && (b.retard ? today : b.fin) >= l).length, pic:false });
+  }
+  const aVenir = sem.filter(s => s.dim >= today);
+  const m = Math.max(0, ...aVenir.map(s => s.n));
+  if (aVenir.some(s => s.n < m)) aVenir.forEach(s => { s.pic = s.n === m; });
+  return sem;
+}
+function picTexte(sem) {
+  const p = sem.filter(s => s.pic);
+  if (!p.length) return "";
+  let k = 1;
+  while (k < p.length && p[k].lundi === ajoutJours(p[k - 1].lundi, 7)) k++;   // semaines consécutives
+  const court = iso => iso.slice(8, 10) + "/" + iso.slice(5, 7);
+  return `Pic : ${p[0].n} · ` + (k > 1 ? `du ${court(p[0].lundi)} au ${court(p[k - 1].dim)}` : `sem. du ${court(p[0].lundi)}`);
+}
+function svgCharge(sem, min, PX, W, H, today) {
+  const top = 15, base = H - 1;
+  const maxN = Math.max(1, ...sem.map(s => s.n));
+  const y = n => (base - n / maxN * (base - top)).toFixed(1);
+  const bx = iso => Math.max(0, Math.min(W, ecartJours(min, iso) * PX));
+  let aires = "", pics = "", txt = "", hits = "", ligne = "", prec = null;
+  sem.forEach((s, i) => {
+    const a = bx(s.lundi), b = bx(ajoutJours(s.lundi, 7)), w = b - a;
+    if (w <= 0) return;
+    const rect = c => `<rect class="${c}" x="${a.toFixed(1)}" y="${y(s.n)}" width="${w.toFixed(1)}" height="${(base - y(s.n)).toFixed(1)}"/>`;
+    if (s.pic) pics += rect("ch-pic"); else aires += rect("ch-aire");
+    ligne += (ligne ? "L" : "M") + a.toFixed(1) + " " + y(s.n) + "L" + b.toFixed(1) + " " + y(s.n);
+    /* Une valeur seulement quand le niveau change, et si elle tient */
+    if (s.n !== prec && w >= 12) { txt += `<text x="${((a + b) / 2).toFixed(1)}" y="${(y(s.n) - 4).toFixed(1)}">${s.n}</text>`; prec = s.n; }
+    hits += `<rect class="ch-hit" x="${a.toFixed(1)}" y="0" width="${w.toFixed(1)}" height="${H}"><title>Semaine du ${frDate(s.lundi)} : ${P.s(s.n, "tâche")} ouverte${s.n > 1 ? "s" : ""}${s.pic ? " (pic)" : ""}</title></rect>`;
+  });
+  const tx = ecartJours(min, today) * PX + PX / 2;
+  const auj = tx >= 0 && tx <= W ? `<line class="ch-auj" x1="${tx.toFixed(1)}" x2="${tx.toFixed(1)}" y1="0" y2="${H}"/>` : "";
+  return `<svg class="ch-svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Tâches ouvertes par semaine. ${esc(picTexte(sem))}">${aires}${pics}<path class="ch-ligne" d="${ligne}"/>${auj}${txt}${hits}</svg>`;
+}
+
+/* Décaler une tâche entière : la création et l'échéance bougent ensemble, la durée reste la même.
+   Les jalons pas encore atteints suivent ; ceux déjà atteints gardent leur date. */
 function decalerTache(id, jours) {
   const t = data.tasks.find(x => x.id === id);
   if (!t || t.archived || !t.echeance || !jours) return;
-  const avant = { date:t.date, echeance:t.echeance };
+  const avant = { date:t.date, echeance:t.echeance, jalons:t.jalons };
   t.date = ajoutJours(debutTache(t), jours);
   t.echeance = ajoutJours(t.echeance, jours);
+  t.jalons = (t.jalons || []).map(j => j.fait || !j.date ? j : { ...j, date: ajoutJours(j.date, jours) });
   t.notifiedFor = undefined;
   touch(t); save(); queueSync(); renderView(); renderBoard();
   toast(`« ${t.sujet || "Tâche"} » décalée de ${jours > 0 ? "+" : ""}${jours} j : du ${frDate(t.date)} au ${frDate(t.echeance)}.`, "ok", "Annuler", () => {
-    t.date = avant.date; t.echeance = avant.echeance; touch(t); save(); queueSync(); renderView(); renderBoard();
+    t.date = avant.date; t.echeance = avant.echeance; t.jalons = avant.jalons; touch(t); save(); queueSync(); renderView(); renderBoard();
   });
 }
 
@@ -3508,7 +3673,7 @@ function renderFrise() {
   const groupes = STATUT_ORDER.map(st => ({
     k:st, label:STATUTS[st].label, color:STATUTS[st].color,
     items: actives.filter(t => (t.statut || "en-cours") === st).map(t => barre(t, false))
-  })).filter(g => g.items.length);
+  })).filter(g => g.items.length || !filters.statut);   // un groupe vide reste une zone de dépôt
   if (data.settings.friseArchives) {
     const ar = archivesFiltrees().map(t => barre(t, true));
     if (ar.length) groupes.push({ k:"archives", label:"Archivées", color:"var(--o-green)", items:ar });
@@ -3523,6 +3688,7 @@ function renderFrise() {
     const fin = b.retard ? today : b.fin;
     if (b.deb < min) min = b.deb;
     if (fin > max) max = fin;
+    jalonsDe(b.t).forEach(j => { if (j.date < min) min = j.date; if (j.date > max) max = j.date; });
   });
   if (ecartJours(min, today) > 400) min = ajoutJours(today, -400);
   if (ecartJours(today, max) > 400) max = ajoutJours(today, 400);
@@ -3547,15 +3713,23 @@ function renderFrise() {
   const ck = el("input", { type:"checkbox", "data-frise":"arch" });
   ck.checked = !!data.settings.friseArchives;
   arch.append(ck, el("span", {}, "Afficher les tâches archivées"));
+  const chg = el("label", { class:"opt cal-opt" });
+  const ckc = el("input", { type:"checkbox", "data-frise":"charge" });
+  ckc.checked = data.settings.friseCharge !== false;
+  chg.append(ckc, el("span", {}, "Ligne de charge"));
   const leg = el("div", { class:"fr-legend", "aria-hidden":"true" });
   leg.innerHTML = '<span><i class="fr-k"></i>De la création à l\'échéance</span>' +
                   '<span><i class="fr-k is-retard"></i>Retard</span>' +
                   '<span><i class="fr-k is-sansdate"></i>Sans échéance</span>' +
-                  '<span><i class="fr-k is-ech"></i>Échéance</span>';
+                  '<span><i class="fr-k is-ech"></i>Échéance</span>' +
+                  '<span><i class="fr-k is-jal"></i>Jalon</span>' +
+                  '<span><i class="fr-k is-jal is-fait"></i>Jalon atteint</span>';
   bar.append(zg, el("button", { type:"button", class:"ghost-btn cal-auj", "data-frise":"today" }, "Aujourd'hui"),
-             el("span", { class:"spacer" }), leg, arch);
+             el("span", { class:"spacer" }), leg);
   box.appendChild(bar);
-  box.appendChild(el("p", { class:"fr-astuce" }, "Glissez une barre pour décaler la tâche entière · glissez son extrémité droite pour changer l'échéance · cliquez pour ouvrir la fiche."));
+  const opt = el("div", { class:"cal-bar fr-opts" });
+  opt.append(el("p", { class:"fr-astuce" }, "Glissez une barre sur le côté pour décaler la tâche, ou vers un autre groupe pour changer son statut · son extrémité droite change l'échéance · un losange clair est un jalon, à glisser aussi · cliquez pour ouvrir la fiche."), chg, arch);
+  box.appendChild(opt);
 
   if (!toutes.length) {
     box.appendChild(el("div", { class:"empty" }, "Aucune tâche ne correspond à ces filtres."));
@@ -3615,13 +3789,15 @@ function renderFrise() {
 
   /* Lignes */
   groupes.forEach(g => {
+    const zone = el("div", { class:"fr-zone" + (g.items.length ? "" : " is-vide"), "data-zone": g.k === "archives" ? null : g.k });
+    inner.appendChild(zone);
     const gr = el("div", { class:"fr-row fr-grp" });
     const gl = el("div", { class:"fr-label" });
     const sq = el("span", { class:"grp-sq", "aria-hidden":"true" });
     sq.style.background = g.color;
     gl.append(sq, el("span", { class:"grp-label" }, g.label), el("span", { class:"grp-n" }, String(g.items.length)));
     gr.append(gl, el("div", { class:"fr-track" }));
-    inner.appendChild(gr);
+    zone.appendChild(gr);
 
     g.items.forEach(b => {
       const t = b.t;
@@ -3634,11 +3810,12 @@ function renderFrise() {
       const dureeTxt = ecartJours(b.deb, b.fin) + 1;
       const tip = `${t.sujet || "Sans sujet"} · du ${frDate(b.deb)} au ${frDate(b.fin)} (${dureeTxt} j)` +
                   (b.retard ? ` · ${ecartJours(b.ech, today)} j de retard` : "") + (b.sansDate ? " · sans échéance" : "");
-      const mobile = !b.arch && !!b.ech;   // une tâche avec échéance se décale en entier
+      const mobile = !b.arch;   // décaler (si la tâche a une échéance) ou changer de statut
+      const geste = b.ech ? "glisser pour décaler la tâche ou changer son statut" : "glisser vers un autre groupe pour changer le statut";
       const bx = el("button", { type:"button", class:"fr-bar" + (b.arch ? " is-arch" : "") + (b.sansDate ? " is-sansdate" : "") + (mobile ? " is-movable" : ""),
         "data-open":t.id, "data-move": mobile ? t.id : null,
-        title: tip + (mobile ? " · glisser pour décaler la tâche entière" : ""),
-        "aria-label": tip + (mobile ? ". Alt et flèches pour décaler la tâche entière, Entrée pour valider." : "") });
+        title: tip + (mobile ? " · " + geste : ""),
+        "aria-label": tip + (mobile ? ". " + (b.ech ? "Alt et flèches gauche ou droite pour décaler la tâche, " : "") + "Alt et flèches haut ou bas pour changer le statut, Entrée pour valider." : "") });
       bx.style.left = x(b.deb) + "px";
       bx.style.width = Math.max(PX, x(b.fin) + PX - x(b.deb)) + "px";
       bx.style.setProperty("--bar", b.arch ? "var(--o-green)" : g.color);
@@ -3654,6 +3831,25 @@ function renderFrise() {
         m.style.left = (x(b.ech) + PX / 2) + "px";
         track.appendChild(m);
       }
+      /* Jalons : losanges clairs, l'intitulé dessous tant que la place le permet */
+      const jal = jalonsDe(t).filter(j => j.date >= min && j.date <= max);
+      jal.forEach((j, i) => {
+        const jx = x(j.date) + PX / 2;
+        const libre = (i + 1 < jal.length ? x(jal[i + 1].date) + PX / 2 : W) - jx - 4;
+        const passe = !j.fait && !b.arch && j.date < today;
+        const info = `Jalon « ${j.titre} » : ${frDate(j.date)}` + (j.fait ? " · atteint" : passe ? " · date passée" : "");
+        const m = el("button", { type:"button", class:"fr-jalon" + (j.fait ? " is-fait" : ""), "data-open":t.id,
+          "data-jalon": b.arch ? null : j.id, "data-tache":t.id, "data-date":j.date,
+          title: info + (b.arch ? "" : " · glisser pour changer la date"),
+          "aria-label": info + (b.arch ? "" : ". Flèches gauche et droite pour le déplacer, Maj pour une semaine, Entrée pour valider, Échap pour annuler.") });
+        m.style.left = jx + "px";
+        if (libre >= 28) {
+          const lb = el("span", { class:"fr-jl", "aria-hidden":"true" }, j.titre);
+          lb.style.maxWidth = Math.min(180, libre) + "px";
+          m.appendChild(lb);
+        }
+        track.appendChild(m);
+      });
       /* Extrémité étirable : glisser pour changer l'échéance */
       if (!b.arch) {
         const grip = el("button", { type:"button", class:"fr-grip", "data-grip":t.id,
@@ -3663,7 +3859,7 @@ function renderFrise() {
         track.appendChild(grip);
       }
       row.append(lab, track);
-      inner.appendChild(row);
+      zone.appendChild(row);
     });
   });
 
@@ -3671,6 +3867,19 @@ function renderFrise() {
   const now = el("div", { class:"fr-today", "aria-hidden":"true" });
   now.style.left = (LABEL + x(today) + PX / 2) + "px";
   inner.appendChild(now);
+
+  /* Ligne de charge, collée en bas de la frise et calée sur la même échelle */
+  if (data.settings.friseCharge !== false) {
+    const sem = chargeHebdo(toutes, min, max, today);
+    const row = el("div", { class:"fr-charge" });
+    const lab = el("div", { class:"fr-label" });
+    lab.append(el("span", { class:"fr-s" }, "Charge"), el("span", { class:"fr-c" }, picTexte(sem) || "Tâches ouvertes par semaine"));
+    lab.title = "Nombre de tâches affichées ouvertes chaque semaine" + (picTexte(sem) ? " · " + picTexte(sem) : "");
+    const tr = el("div", { class:"fr-track" });
+    tr.innerHTML = svgCharge(sem, min, PX, W, 60, today);
+    row.append(lab, tr);
+    inner.appendChild(row);
+  }
 
   sc.appendChild(inner);
   box.appendChild(sc);
@@ -3699,12 +3908,15 @@ function wireFrise() {
   });
   box.addEventListener("change", e => {
     if (e.target.dataset.frise === "arch") { data.settings.friseArchives = e.target.checked; save(); renderFrise(); }
+    if (e.target.dataset.frise === "charge") { data.settings.friseCharge = e.target.checked; save(); renderFrise(); }
   });
 
-  /* ── Deux gestes sur une barre ──
-     « fin »  : la poignée à droite change l'échéance ;
-     « bloc » : la barre entière décale création et échéance ensemble.
-     À la souris, au doigt ou au clavier (poignée : flèches ; barre : Alt + flèches ;
+  /* ── Trois gestes ──
+     « fin »   : la poignée à droite change l'échéance ;
+     « bloc »  : la barre entière se décale dans le temps, ou change de statut si on
+                 la dépose dans un autre groupe (jamais les deux à la fois) ;
+     « jalon » : le losange change la date du jalon.
+     À la souris, au doigt ou au clavier (poignée et jalon : flèches ; barre : Alt + flèches ;
      Maj = une semaine ; Entrée valide ; Échap annule). */
   let drag = null;
   const SEUIL = 4;   // px avant de considérer qu'on glisse (en dessous, c'est un clic)
@@ -3712,25 +3924,66 @@ function wireFrise() {
   const JS = ["dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."];
   const jourCourt = iso => JS[dateDe(iso).getDay()] + " " + frDate(iso);
 
-  function demarrer(cible, mode, clientX) {
-    const id = mode === "fin" ? cible.dataset.grip : cible.dataset.move;
+  function demarrer(cible, mode, clientX, clientY) {
+    const id = mode === "fin" ? cible.dataset.grip : mode === "jalon" ? cible.dataset.tache : cible.dataset.move;
     const t = data.tasks.find(x => x.id === id);
     if (!t || t.archived) return null;
     const row = cible.closest(".fr-row");
-    const ech = t.echeance || todayISO();
+    const jal = mode === "jalon" ? (t.jalons || []).find(j => j.id === cible.dataset.jalon) : null;
+    if (mode === "jalon" && !jal) return null;
+    const ech = jal ? jal.date : (t.echeance || todayISO());
+    const st0 = t.statut || "en-cours";
     return {
-      t, mode, cible, row, x0:clientX, moved:false, jours:0,
+      t, mode, cible, row, jal, st0, st:st0, x0:clientX, y0:clientY, px:clientX, py:clientY, moved:false, jours:0,
+      jalons: $$(".fr-jalon:not(.is-fait)", row),
       deb0:debutTache(t), ech0:ech, cur:ech, deb:debutTache(t),
       bar: row.querySelector(".fr-bar"), grip: row.querySelector(".fr-grip"),
       ech: row.querySelector(".fr-ech"), retard: row.querySelector(".fr-retard"), tip:null
     };
+  }
+  /* Groupe de statut visible sous le pointeur */
+  function zoneSous(y) {
+    const s = $(".fr-scroll", box).getBoundingClientRect();
+    if (y < s.top || y > s.bottom) return null;
+    const z = $$(".fr-zone[data-zone]", box).find(n => { const r = n.getBoundingClientRect(); return y >= r.top && y < r.bottom; });
+    return z ? z.dataset.zone : null;
+  }
+  /* Aperçu du changement de statut : la barre suit le pointeur, le groupe visé s'éclaire */
+  function apercuStatut(d) {
+    const change = d.st !== d.st0;
+    d.row.classList.toggle("is-statut", change);
+    $$(".fr-zone", box).forEach(z => z.classList.toggle("is-cible", change && z.dataset.zone === d.st));
+    d.bar.style.setProperty("--bar", STATUTS[d.st].color);
+    if (!change) { d.bar.style.transform = d.tip.style.transform = ""; return false; }
+    const r = d.row.getBoundingClientRect();
+    const z = $(`.fr-zone[data-zone="${d.st}"]`, box).getBoundingClientRect();
+    const dy = (d.clavier ? z.top + 20 : d.py) - (r.top + r.height / 2);
+    d.bar.style.transform = `translateY(${dy}px)`;
+    d.tip.style.transform = `translate(-50%, ${dy}px)`;
+    d.tip.textContent = STATUTS[d.st0].label + " → " + STATUTS[d.st].label;
+    if (d.clavier) d.tip.style.left = (xg(d.cur) + friseGeo.PX) + "px";
+    else d.tip.style.left = (d.px - d.row.querySelector(".fr-track").getBoundingClientRect().left) + "px";
+    return true;
   }
   function apercu(d) {
     const PX = friseGeo.PX, today = todayISO();
     if (!d.tip) {
       d.tip = el("span", { class:"fr-tip", role:"status" });
       d.row.querySelector(".fr-track").appendChild(d.tip);
-      d.row.classList.add("is-dragging", d.mode === "bloc" ? "is-moving" : "is-stretching");
+      d.row.classList.add("is-dragging", d.mode === "bloc" ? "is-moving" : d.mode === "jalon" ? "is-jalon" : "is-stretching");
+    }
+    if (d.mode === "jalon") {
+      const c = xg(d.cur) + PX / 2;
+      d.cible.style.left = d.tip.style.left = c + "px";
+      d.tip.textContent = d.jal.titre + " · " + jourCourt(d.cur) + (d.jours ? ` (${d.jours > 0 ? "+" : ""}${d.jours} j)` : "");
+      return;
+    }
+    if (d.mode === "bloc") {
+      d.jalons.forEach(n => { n.style.left = (xg(ajoutJours(n.dataset.date, d.jours)) + PX / 2) + "px"; });
+      if (!d.t.echeance) {                     // sans échéance : seul le statut peut changer
+        if (!apercuStatut(d)) { d.tip.textContent = "Déposez dans un autre groupe pour changer le statut"; d.tip.style.left = (xg(d.cur) + PX) + "px"; }
+        return;
+      }
     }
     const left = xg(d.deb), fin = xg(d.cur) + PX;
     d.bar.style.left = left + "px";
@@ -3748,6 +4001,7 @@ function wireFrise() {
     if (d.mode === "bloc") {
       d.tip.textContent = `${frDate(d.deb)} → ${frDate(d.cur)}` + (d.jours ? ` (${d.jours > 0 ? "+" : ""}${d.jours} j)` : "");
       d.tip.style.left = fin + "px";
+      apercuStatut(d);
     } else {
       const ecart = d.t.echeance ? ecartJours(d.t.echeance, d.cur) : null;
       d.tip.textContent = jourCourt(d.cur) + (ecart ? ` (${ecart > 0 ? "+" : ""}${ecart} j)` : d.t.echeance ? "" : " · nouvelle échéance");
@@ -3756,47 +4010,76 @@ function wireFrise() {
   }
   function regler(d, jours) {
     if (d.mode === "bloc") {
+      if (d.st !== d.st0 || !d.t.echeance) jours = 0;   // un geste, un seul changement
       d.jours = jours;
       d.deb = ajoutJours(d.deb0, jours);
       d.cur = ajoutJours(d.ech0, jours);
     } else {
       let iso = ajoutJours(d.ech0, jours);
-      if (iso < d.deb0) iso = d.deb0;            // jamais avant la création
+      const plancher = d.ech0 < d.deb0 ? d.ech0 : d.deb0;
+      if (iso < plancher) iso = plancher;        // jamais avant la création
       d.jours = ecartJours(d.ech0, iso);
       d.cur = iso;
     }
   }
   function terminer(d, valider) {
-    d.row.classList.remove("is-dragging", "is-moving", "is-stretching");
+    d.row.classList.remove("is-dragging", "is-moving", "is-stretching", "is-jalon", "is-statut");
     const id = d.t.id;
-    if (valider && d.mode === "bloc" && d.jours) decalerTache(id, d.jours);
+    if (valider && d.mode === "bloc" && d.st !== d.st0) changerStatut(id, d.st);
+    else if (valider && d.mode === "jalon" && d.cur !== d.jal.date) deplacerJalon(id, d.jal.id, d.cur);
+    else if (valider && d.mode === "bloc" && d.jours) decalerTache(id, d.jours);
     else if (valider && d.mode === "fin" && d.cur !== (d.t.echeance || "") && (d.moved || d.t.echeance)) deplacerEcheance(id, d.cur);
     else renderFrise();
     if (d.clavier) {
-      const g = d.mode === "fin" ? $(`.fr-grip[data-grip="${id}"]`) : $(`.fr-bar[data-move="${id}"]`);
+      const g = d.mode === "fin" ? $(`.fr-grip[data-grip="${id}"]`) : d.mode === "jalon" ? $(`.fr-jalon[data-jalon="${d.jal.id}"]`) : $(`.fr-bar[data-move="${id}"]`);
       if (g) g.focus();
     }
   }
 
+  /* Cible d'un geste : poignée, jalon ou barre */
+  const cibleDe = e => {
+    const n = e.target.closest(".fr-grip, .fr-jalon[data-jalon], .fr-bar[data-move]");
+    return n && { n, mode: n.classList.contains("fr-grip") ? "fin" : n.classList.contains("fr-jalon") ? "jalon" : "bloc" };
+  };
+  /* Près du bord haut ou bas, la frise défile pour atteindre un groupe hors écran */
+  function defiler() {
+    const d = drag;
+    if (!d || d.clavier || d.mode !== "bloc") return;
+    requestAnimationFrame(defiler);
+    if (!d.moved || Math.abs(d.py - d.y0) < 24) return;
+    const sc = $(".fr-scroll", box), r = sc.getBoundingClientRect();
+    const haut = Math.max(r.top + $(".fr-head", sc).offsetHeight, 0) + 24;
+    const ch = $(".fr-charge", sc);
+    const bas = Math.min(r.bottom - (ch ? ch.offsetHeight : 0), innerHeight) - 24;
+    const pas = d.py < haut ? -8 : d.py > bas ? 8 : 0;
+    if (!pas) return;
+    const avant = sc.scrollTop;
+    sc.scrollTop += pas;
+    if (sc.scrollTop === avant && (pas > 0 ? r.bottom > innerHeight : r.top < 0)) window.scrollBy(0, pas);
+    suivre(d);
+  }
+  function suivre(d) {
+    const avant = d.st;
+    if (d.mode === "bloc") d.st = zoneSous(d.py) || d.st0;
+    const jours = Math.round((d.px - d.x0) / friseGeo.PX);
+    if (jours !== d.jours || d.st !== avant || d.st !== d.st0 || !d.tip) { regler(d, jours); apercu(d); }
+  }
+
   box.addEventListener("pointerdown", e => {
     if (e.button > 0 || drag) return;
-    const g = e.target.closest(".fr-grip");
-    const b = !g && e.target.closest(".fr-bar[data-move]");
-    if (!g && !b) return;
-    if (g) e.preventDefault();
-    drag = demarrer(g || b, g ? "fin" : "bloc", e.clientX);
-    if (drag) (g || b).setPointerCapture(e.pointerId);
+    const c = cibleDe(e);
+    if (!c) return;
+    if (c.mode === "fin") e.preventDefault();
+    drag = demarrer(c.n, c.mode, e.clientX, e.clientY);
+    if (drag) { c.n.setPointerCapture(e.pointerId); if (c.mode === "bloc") requestAnimationFrame(defiler); }
   });
   box.addEventListener("pointermove", e => {
     if (!drag || drag.clavier) return;
-    const dx = e.clientX - drag.x0;
-    if (!drag.moved && Math.abs(dx) < SEUIL) return;
+    drag.px = e.clientX; drag.py = e.clientY;
+    const ecart = Math.max(Math.abs(drag.px - drag.x0), drag.mode === "bloc" ? Math.abs(drag.py - drag.y0) : 0);
+    if (!drag.moved && ecart < SEUIL) return;
     drag.moved = true;
-    const jours = Math.round(dx / friseGeo.PX);
-    if (jours !== drag.jours || !drag.tip) {
-      regler(drag, jours);
-      apercu(drag);
-    }
+    suivre(drag);
   });
   const relache = e => {
     if (!drag || drag.clavier) return;
@@ -3809,15 +4092,23 @@ function wireFrise() {
   box.addEventListener("pointercancel", relache);
 
   box.addEventListener("keydown", e => {
-    const g = e.target.closest(".fr-grip");
-    const b = !g && e.target.closest(".fr-bar[data-move]");
-    if (!g && !b) return;
+    const c = cibleDe(e);
+    if (!c) return;
     const pas = { ArrowLeft:-1, ArrowRight:1 }[e.key];
-    if (pas && (g || e.altKey)) {
+    const saut = c.mode === "bloc" && e.altKey ? { ArrowUp:-1, ArrowDown:1 }[e.key] : 0;
+    if ((pas && (c.mode !== "bloc" || e.altKey)) || saut) {
       e.preventDefault();
-      if (!drag) { drag = demarrer(g || b, g ? "fin" : "bloc", 0); if (!drag) return; drag.clavier = true; }
+      if (!drag) { drag = demarrer(c.n, c.mode, 0, 0); if (!drag) return; drag.clavier = true; }
+      if (!drag.clavier) return;
       drag.moved = true;
-      regler(drag, drag.jours + pas * (e.shiftKey ? 7 : 1));
+      if (saut) {
+        const zones = $$(".fr-zone[data-zone]", box).map(z => z.dataset.zone);
+        drag.st = zones[Math.max(0, Math.min(zones.length - 1, zones.indexOf(drag.st) + saut))];
+        regler(drag, 0);
+      } else {
+        drag.st = drag.st0;
+        regler(drag, drag.jours + pas * (e.shiftKey ? 7 : 1));
+      }
       apercu(drag);
     } else if (e.key === "Enter" && drag && drag.clavier) {
       e.preventDefault();
