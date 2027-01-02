@@ -37,6 +37,7 @@ const DEFAULT_SETTINGS = {
   friseArchives:false,   // frise : afficher les tâches archivées
   friseCharge:true,      // frise : ligne de charge (tâches ouvertes par semaine)
   theme:"auto",          // auto | clair | sombre
+  ficheDetails:false,    // nouvelle tâche : détails dépliés
   closedGroups:{}        // groupes de statut repliés dans la liste
 };
 
@@ -78,6 +79,11 @@ const uid = () => "t" + Date.now().toString(36) + Math.random().toString(36).sli
 function todayISO(d) {
   const x = d ? new Date(d) : new Date();
   return new Date(x.getTime() - x.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+}
+/* Les horodatages sont gardés en temps universel, mais s'affichent à l'heure de l'appareil */
+function heureLocale(ts) {
+  const d = new Date(ts);
+  return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
 }
 function frDate(iso) {
   if (!iso) return "";
@@ -918,6 +924,7 @@ function ding() {
    Panneau détail
    ============================================================ */
 let sheetId = null, sheetIsNew = false;
+let ouvrirPlus = null;                   // déplie les détails d'une nouvelle tâche
 let sheetPJ = null, sheetRex = null;     // modules montés dans la fiche ouverte
 
 function demonterPJ() {
@@ -940,6 +947,7 @@ function buildSheetPJ(t, body) {
     sheetRex = PJ().rexCaptures.monter(zoneRex, { tache:t, onChange: changement });
   };
   function changement() {
+    if (ouvrirPlus) ouvrirPlus();
     touch(t); save(); queueSync();
     monterRex();               // la liste avant / après suit les captures ajoutées ou retirées
   }
@@ -966,24 +974,44 @@ function openSheet(id, opts) {
   const col = k => cols().find(c => c.key === k);
   const ordre = ["sujet", "statut", "collaboration", "echeance", "date", "score", "tags", "objectif", "action", "etapes", "commentaire", "rex"];
   const demi = { collaboration:1, echeance:1, date:1, score:1 };
+  /* À la création : l'essentiel d'abord, le reste dans un volet dont l'état est retenu */
+  const plus = sheetIsNew ? el("div", { class:"sheet-plus", id:"sheet-plus" }) : null;
+  const suite = plus || body;
+  ouvrirPlus = null;
+  if (plus) {
+    ["sujet", "collaboration", "echeance", "action"].forEach(k => { const c = col(k); if (c) body.appendChild(sheetField(t, c, !!demi[k])); });
+    body.appendChild(sheetSimilaires(t));
+    const bt = el("button", { type:"button", class:"plus-btn", "aria-controls":"sheet-plus" });
+    bt.append(el("b"), el("small", {}, "Statut, tags, objectif, étapes, jalons, liens et captures, récurrence…"));
+    const poser = ouvert => {
+      plus.hidden = !ouvert;
+      bt.setAttribute("aria-expanded", String(ouvert));
+      bt.firstChild.textContent = ouvert ? "Moins de détails" : "Plus de détails";
+    };
+    bt.addEventListener("click", () => { data.settings.ficheDetails = plus.hidden; save(); poser(plus.hidden); });
+    ouvrirPlus = () => poser(true);          // une capture collée déplie le volet, sans changer la préférence
+    poser(!!data.settings.ficheDetails);
+    body.append(bt, plus);
+  }
 
   ordre.forEach(k => {
-    if (k === "tags") { body.appendChild(sheetTags(t)); if (!t.archived) body.appendChild(sheetSimilaires(t)); return; }
-    if (k === "etapes") { body.appendChild(sheetEtapes(t)); return; }
+    if (plus && ["sujet", "collaboration", "echeance", "action"].includes(k)) return;
+    if (k === "tags") { suite.appendChild(sheetTags(t)); if (!t.archived && !plus) suite.appendChild(sheetSimilaires(t)); return; }
+    if (k === "etapes") { suite.appendChild(sheetEtapes(t)); return; }
     const c = col(k);
     if (!c) return;
-    if (c.type === "statut") body.appendChild(sheetStatut(t, c));
-    else if (c.type === "score") body.appendChild(sheetScore(t, c, true));
-    else body.appendChild(sheetField(t, c, !!demi[k]));
+    if (c.type === "statut") suite.appendChild(sheetStatut(t, c));
+    else if (c.type === "score") suite.appendChild(sheetScore(t, c, true));
+    else suite.appendChild(sheetField(t, c, !!demi[k]));
   });
   /* Colonnes éventuellement ajoutées plus tard */
-  cols().filter(c => !ordre.includes(c.key)).forEach(c => body.appendChild(sheetField(t, c, false)));
+  cols().filter(c => !ordre.includes(c.key)).forEach(c => suite.appendChild(sheetField(t, c, false)));
 
-  buildSheetJalons(t, body);
-  buildSheetPJ(t, body);
+  buildSheetJalons(t, suite);
+  buildSheetPJ(t, suite);
 
-  body.appendChild(el("div", { class:"sheet-divider" }, "Compléments"));
-  buildSheetExtra(t, body);
+  suite.appendChild(el("div", { class:"sheet-divider" }, "Compléments"));
+  buildSheetExtra(t, suite);
 
   $("#sheet-archive").hidden = !!t.archived || sheetIsNew;
   $("#sheet-restore").hidden = !t.archived;
@@ -1741,7 +1769,7 @@ function buildPrintSynth(area, opts) {
         <p class="pd-meta">Ouverte le ${esc(frDate(t.date))} · close le ${esc(frDate(String(t.archivedAt).slice(0, 10)))}${lt !== null ? " · " + lt + " j" : ""}${t.score ? " · " + P.etoiles(t.score) : ""}</p>
         ${(t.tags || []).length ? `<div class="pd-tags">${P.tags(t)}</div>` : ""}
         ${o.contexte ? champ(labelOf("objectif"), t.objectif) + champ(labelOf("action"), t.action) + champ(labelOf("commentaire"), t.commentaire) : ""}
-        ${o.journal && journal.length ? `<div class="pd-f"><span>Journal de bord</span>${journal.map(c => `<p><b>${esc(frDate(c.at.slice(0, 10)))}</b> ${esc(c.texte)}</p>`).join("")}</div>` : ""}
+        ${o.journal && journal.length ? `<div class="pd-f"><span>Journal de bord</span>${journal.map(c => `<p><b>${esc(frDate(todayISO(c.at)))}</b> ${esc(c.texte)}</p>`).join("")}</div>` : ""}
         ${(t.rex || "").trim() ? `<div class="pd-rexbox"><span>${esc(labelOf("rex"))}</span>${esc(t.rex.trim())}</div>`
           : `<div class="pd-rexvide"><b>REX à rédiger</b>${P.lignes(2)}</div>`}
         ${o.captures && PJ() && PJ().rexCaptures.aDesCapturesRex(t) ? `<div class="pd-f"><span>Avant / après</span><div data-rexcap="${esc(t.id)}"></div></div>` : ""}
@@ -2023,7 +2051,7 @@ function buildPrintFiche(t, opts) {
   const jal = jalonsDe(t);
   html += sec("Jalons", jal.map(j => `<p class="pd-jl"><b>${esc(frDate(j.date))}</b> ${esc(j.titre)}${j.fait ? " · atteint" : ""}</p>`).join(""));
   if (o.journal) html += sec("Journal de bord", journal.length
-    ? journal.map(c => `<p class="pd-jl"><b>${esc(frDate(c.at.slice(0, 10)))}</b> ${esc(c.texte)}</p>`).join("")
+    ? journal.map(c => `<p class="pd-jl"><b>${esc(frDate(todayISO(c.at)))}</b> ${esc(c.texte)}</p>`).join("")
     : `<p class="pd-muted">Aucune entrée pour l'instant.</p>`);
   if (t.archived || (t.rex || "").trim()) {
     html += sec(labelOf("rex"), (t.rex || "").trim() ? `<div class="pd-rexbox">${esc(t.rex.trim())}</div>` : `<div class="pd-rexvide"><b>REX à rédiger</b>${P.lignes(3)}</div>`);
@@ -2124,17 +2152,28 @@ function checkReminders() {
 /* ============================================================
    Toasts
    ============================================================ */
+const MAX_TOASTS = 2;
 function toast(msg, kind, actionLabel, action) {
   const t = el("div", { class:"toast" + (kind ? " is-" + kind : "") });
+  let parti = false;
   t.appendChild(el("p", {}, msg));
   if (actionLabel) {
     const b = el("button", {}, actionLabel);
     b.addEventListener("click", () => { action && action(); dismiss(); });
     t.appendChild(b);
   }
+  t.fermer = dismiss;
   $("#toasts").appendChild(t);
+  /* Deux messages au plus : les simples confirmations cèdent la place avant ceux qui proposent une action */
+  const visibles = $$("#toasts > .toast:not(.is-out)");
+  while (visibles.length > MAX_TOASTS) {
+    const i = Math.max(0, visibles.slice(0, -1).findIndex(x => !$("button", x)));
+    visibles.splice(i, 1)[0].fermer();
+  }
   const timer = setTimeout(dismiss, actionLabel ? 7000 : 3800);
   function dismiss() {
+    if (parti) return;
+    parti = true;
     clearTimeout(timer);
     t.classList.add("is-out");
     setTimeout(() => t.remove(), 300);
@@ -2682,7 +2721,7 @@ function renderComments(t, fil) {
     .sort((a, b) => String(a.at).localeCompare(String(b.at)));
   list.forEach(c => {
     const div = el("div", { class:"comment" });
-    div.appendChild(el("span", { class:"comment-when" }, frDate(c.at.slice(0,10)) + " " + c.at.slice(11,16)));
+    div.appendChild(el("span", { class:"comment-when" }, frDate(todayISO(c.at)) + " " + heureLocale(c.at)));
     div.appendChild(el("p", { class:"comment-text" }, c.texte));
     const rm = el("button", { class:"note-x", title:"Supprimer" }, "✕");
     rm.addEventListener("click", () => {

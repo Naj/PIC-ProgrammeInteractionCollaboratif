@@ -7,6 +7,18 @@ des fichiers statiques déposés à la racine, prêts pour Cloudflare Pages.
 
 ---
 
+## Nouveautés — écran allégé (janvier 2027, v24)
+
+- **Filtres sur une seule ligne** dès 1080 px de large, pour remonter la liste.
+- **Messages plus discrets** : deux au maximum, en bas à gauche. Une simple confirmation cède sa place avant un message
+  qui propose *Annuler*. Sur téléphone, ils ne recouvrent plus le bouton du bas.
+- **Fiche courte à la création** : sujet, collaboration, échéance et action, puis *Plus de détails*. L'état du volet est
+  retenu. La fiche d'une tâche existante reste complète.
+- **Correction** : le journal de bord affiche l'heure de l'appareil, et non plus l'heure universelle (une heure de retard
+  en hiver, deux en été). Les notes déjà écrites s'affichent correctement aussi.
+
+Fichiers modifiés : `app.js`, `styles.css`, `sw.js` (cache v24), `README.md`. Aucune donnée à migrer.
+
 ## Nouveautés — REX au bon moment, étapes, jalons partout, recherche complète (janvier 2027, v23)
 
 **Corrections**
