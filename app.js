@@ -31,6 +31,9 @@ const COL_WIDTH = { date:7, sujet:12, collaboration:10, objectif:10,
 const DEFAULT_SETTINGS = {
   reminders:true, lead:1, sound:true, rexRapide:true, dense:false, intro:true, introSon:true,
   sortKey:"echeance", sortDir:"asc",
+  matin:true,            // première ouverture du jour : vue « Aujourd'hui »
+  matinVu:"",            // dernier jour où la vue du matin a été proposée
+  vueAvant:null,         // vue à retrouver après celle du matin
   vue:"liste",           // jour | liste | calendrier | frise
   friseZoom:"mois",      // semaine | mois | trimestre
   calArchives:false,     // calendrier : afficher les tâches archivées
@@ -100,6 +103,8 @@ function esc(s) {
   return String(s == null ? "" : s).replace(/[&<>"']/g, c =>
     ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
 }
+/* Jour de clôture, à l'heure de l'appareil */
+const jourClos = t => t.archivedAt && !isNaN(new Date(t.archivedAt)) ? todayISO(t.archivedAt) : "";
 const MONTHS = ["janv","févr","mars","avr","mai","juin","juil","août","sept","oct","nov","déc"];
 const MOIS = ["janvier","février","mars","avril","mai","juin","juillet","août","septembre","octobre","novembre","décembre"];
 const JOURS = ["lun.","mar.","mer.","jeu.","ven.","sam.","dim."];
@@ -124,6 +129,77 @@ function collaborationsConnues(sauf) {
     const l = [...g].sort((a, b) => b[1] - a[1]);
     return { cle, nom:l[0][0], n:l.reduce((s, x) => s + x[1], 0) };
   }).sort((a, b) => b.n - a.n || a.nom.localeCompare(b.nom, "fr"));
+}
+/* Un même nom écrit autrement : accents, majuscules, espaces, ponctuation ou ordre des mots */
+const cleNom = v => motsDe(sansAccent(v).replace(/[^\p{L}\p{N}]+/gu, " ")).sort().join(" ");
+function nomsCollaborations() {
+  const n = new Map();
+  live().forEach(t => { const v = t.collaboration || ""; if (v.trim()) n.set(v, (n.get(v) || 0) + 1); });
+  return [...n].map(([nom, nb]) => ({ nom, nb })).sort((a, b) => b.nb - a.nb || a.nom.localeCompare(b.nom, "fr"));
+}
+function doublonsCollaborations() {
+  const g = new Map();
+  nomsCollaborations().forEach(x => { const k = cleNom(x.nom); if (k) g.set(k, (g.get(k) || []).concat(x)); });
+  return [...g.values()].filter(l => l.length > 1);
+}
+/* lots : [{ de:[noms], vers }] — actives et archives, avec annulation */
+function reunirCollaborations(lots) {
+  const faits = [];
+  lots.forEach(({ de, vers }) => live().forEach(t => {
+    if (t.collaboration === vers || !de.includes(t.collaboration)) return;
+    faits.push({ id:t.id, avant:t.collaboration, vers });
+    t.collaboration = vers; touch(t);
+  }));
+  if (!faits.length) return;
+  const suite = () => { save(); queueSync(); renderAll(); renderDoublons(); };
+  const filtre = { c:filters.collab, a:filters.collabArch };
+  lots.forEach(({ de, vers }) => ["collab", "collabArch"].forEach(k => { if (de.includes(filters[k])) filters[k] = vers; }));
+  suite();
+  toast(`${P.s(faits.length, "tâche")} ${faits.length > 1 ? "renommées" : "renommée"}${lots.length === 1 ? ` : « ${lots[0].vers} »` : ""}.`, "ok", "Annuler", () => {
+    faits.forEach(f => {
+      const t = data.tasks.find(x => x.id === f.id);
+      if (t && t.collaboration === f.vers) { t.collaboration = f.avant; touch(t); }
+    });
+    filters.collab = filtre.c; filters.collabArch = filtre.a;
+    suite();
+  });
+}
+function renderDoublons() {
+  const box = $("#doublons");
+  box.textContent = "";
+  const noms = nomsCollaborations(), groupes = doublonsCollaborations();
+  const choixNom = (liste, label) => {
+    const s = el("select", { "aria-label":label });
+    liste.forEach(x => s.appendChild(el("option", { value:x.nom }, `${x.nom} (${x.nb})`)));
+    return s;
+  };
+  const lots = groupes.map(l => {
+    const li = el("div", { class:"dbl" });
+    li.appendChild(el("p", {}, l.map(x => `« ${x.nom} »`).join(", ") + " · " + P.s(l.reduce((n, x) => n + x.nb, 0), "tâche")));
+    const s = choixNom(l, "Nom à garder"), b = el("button", { type:"button", class:"ghost-btn" }, "Réunir");
+    const lot = () => ({ de:l.map(x => x.nom), vers:s.value });
+    b.addEventListener("click", () => reunirCollaborations([lot()]));
+    const act = el("div", { class:"dbl-act" });
+    act.append(s, b); li.appendChild(act); box.appendChild(li);
+    return lot;
+  });
+  if (!lots.length) box.appendChild(el("p", { class:"cfg-note" }, "Aucun nom en double."));
+  if (lots.length > 1) {
+    const b = el("button", { type:"button", class:"primary-btn" }, "Tout réunir");
+    b.addEventListener("click", () => reunirCollaborations(lots.map(f => f())));
+    box.appendChild(b);
+  }
+  if (noms.length > 1) {
+    const d = el("details", { class:"dbl-main" }), act = el("div", { class:"dbl-act" });
+    d.appendChild(el("summary", {}, "Remplacer un nom par un autre"));
+    const de = choixNom(noms, "Nom à remplacer"), vers = choixNom(noms, "Nouveau nom");
+    vers.selectedIndex = 0; de.selectedIndex = 1;
+    const b = el("button", { type:"button", class:"ghost-btn" }, "Remplacer");
+    const maj = () => { b.disabled = de.value === vers.value; };
+    de.addEventListener("change", maj); vers.addEventListener("change", maj);
+    b.addEventListener("click", () => reunirCollaborations([{ de:[de.value], vers:vers.value }]));
+    act.append(de, el("span", {}, "par"), vers, b); d.appendChild(act); box.appendChild(d);
+  }
 }
 function proposerCollaborations(input, id) {
   const dl = el("datalist", { id:"collabs-" + input.id });
@@ -1027,7 +1103,7 @@ function openSheet(id, opts) {
   $("#sheet-eyebrow").textContent = sheetIsNew
     ? "Nouvelle tâche"
     : t.archived
-      ? "Archivée le " + frDate(String(t.archivedAt || "").slice(0, 10)) + " · REX"
+      ? "Archivée le " + frDate(jourClos(t)) + " · REX"
       : "Tâche · créée le " + frDate(t.date || String(t.createdAt || "").slice(0, 10));
   $("#sheet-title").textContent = t.sujet || "Nouvelle tâche";
 
@@ -1176,7 +1252,7 @@ function sheetSimilaires(t) {
       const s = el("summary");
       const txt = el("span", { class:"sim-s" });
       txt.append(el("b", {}, a.sujet || "Sans sujet"),
-                 el("small", {}, [collab ? a.collaboration : "", ...communs.map(x => "tag " + x), "clos le " + frDate(String(a.archivedAt || "").slice(0, 10))].filter(Boolean).join(" · ")),
+                 el("small", {}, [collab ? a.collaboration : "", ...communs.map(x => "tag " + x), "clos le " + frDate(jourClos(a))].filter(Boolean).join(" · ")),
                  el("span", { class:"sim-x" }, a.rex.trim()));
       s.appendChild(txt);
       d.append(s, el("p", { class:"sim-rex" }, a.rex.trim()));
@@ -1437,7 +1513,7 @@ function renderArchives() {
     };
     info(labelOf("collaboration"), t.collaboration || "—");
     const lt = leadTime(t);
-    const fin = String(t.archivedAt || "").slice(0, 10);
+    const fin = jourClos(t);
     const duree = el("span");
     if (lt !== null) duree.appendChild(el("strong", {}, lt + (lt > 1 ? " jours" : " jour")));
     duree.append((lt !== null ? " · " : "") + "du " + frDate(t.date) + " au " + frDate(fin));
@@ -1701,6 +1777,7 @@ function buildPrint(mode, opts) {
   if (mode === "bord") return buildPrintBoard(o);
   if (mode === "fiche") return buildPrintFiche(o.tache, o);
   if (mode === "jour") return buildPrintJour(o);
+  if (mode === "semaine") return buildPrintSemaine(o);
   if (mode === "calendrier") return buildPrintCalendrier(o);
   if (mode === "frise") return buildPrintFrise(o);
   return buildPrintListe(area, mode, o);
@@ -1847,7 +1924,7 @@ function buildPrintSynth(area, opts) {
       const lt = leadTime(t);
       return `<article class="pd-item">
         <h4>${esc(t.sujet || "Sans sujet")}</h4>
-        <p class="pd-meta">Ouverte le ${esc(frDate(t.date))} · close le ${esc(frDate(String(t.archivedAt).slice(0, 10)))}${lt !== null ? " · " + lt + " j" : ""}${t.score ? " · " + P.etoiles(t.score) : ""}</p>
+        <p class="pd-meta">Ouverte le ${esc(frDate(t.date))} · close le ${esc(frDate(jourClos(t)))}${lt !== null ? " · " + lt + " j" : ""}${t.score ? " · " + P.etoiles(t.score) : ""}</p>
         ${(t.tags || []).length ? `<div class="pd-tags">${P.tags(t)}</div>` : ""}
         ${o.contexte ? champ(labelOf("objectif"), t.objectif) + champ(labelOf("action"), t.action) + champ(labelOf("commentaire"), t.commentaire) : ""}
         ${o.journal && journal.length ? `<div class="pd-f"><span>Journal de bord</span>${journal.map(c => `<p><b>${esc(frDate(todayISO(c.at)))}</b> ${esc(c.texte)}</p>`).join("")}</div>` : ""}
@@ -1872,6 +1949,45 @@ function buildPrintSynth(area, opts) {
     const t = data.tasks.find(x => x.id === slot.dataset.rexcap);
     return t ? PJ().rexCaptures.affichage(t, { impression:true }).then(b => slot.appendChild(b)) : null;
   })).then(() => fitToPage(area, { portrait:true, fit:o.unePage }), () => fitToPage(area, { portrait:true, fit:o.unePage }));
+}
+
+/* ── Bilan de la semaine (A4 portrait) ── */
+/* recul : 0 = semaine en cours, 1 = semaine dernière… Du lundi au dimanche. */
+function bilanSemaine(recul) {
+  const today = todayISO();
+  const du = ajoutJours(today, -((dateDe(today).getDay() + 6) % 7) - 7 * (recul || 0)), au = ajoutJours(du, 6), fin = ajoutJours(au, 7);
+  const dans = d => d && d >= du && d <= au;
+  const jal = actives().flatMap(t => jalonsDe(t).map(j => ({ t, j, date:j.date })));
+  const closes = archived().filter(t => dans(jourClos(t))).sort((a, b) => String(a.archivedAt).localeCompare(String(b.archivedAt)));
+  return {
+    du, au, fin, closes,
+    rex: closes.filter(t => (t.rex || "").trim()).length,
+    creees: live().filter(t => dans(debutTache(t))).length,
+    jalons: live().flatMap(t => jalonsDe(t).map(j => ({ t, j, date:j.date }))).filter(x => x.j.fait && dans(x.date)).sort((a, b) => a.date.localeCompare(b.date)),
+    retards: actives().filter(t => t.echeance && t.echeance < today).sort((a, b) => a.echeance.localeCompare(b.echeance)),
+    suite: actives().filter(t => t.echeance).map(t => ({ t, date:t.echeance })).concat(jal.filter(x => !x.j.fait))
+      .filter(x => x.date >= today && x.date <= fin).sort((a, b) => a.date.localeCompare(b.date))
+  };
+}
+const libelleSemaine = b => `Du ${frDate(b.du).slice(0, 5)} au ${frDate(b.au)}`;
+function buildPrintSemaine(opts) {
+  const o = { recul:0, rex:true, retards:true, suite:true, lignes:true, ...(opts || {}) };
+  const b = bilanSemaine(Number(o.recul)), area = $("#print-area");
+  const qui = t => (t.collaboration || "").trim() ? ` <small>${esc(t.collaboration)}</small>` : "";
+  const nom = t => `<b>${esc(t.sujet || "Sans sujet")}</b>`;
+  const ligne = (date, contenu) => `<div class="pd-jour"><span class="pd-date">${esc(frDate(date).slice(0, 5))}</span><div>${contenu}</div></div>`;
+  const jalon = x => ligne(x.date, `<b>${esc(x.j.titre)}</b> <small>jalon de ${esc(x.t.sujet || "Sans sujet")}</small>`);
+  const sec = (titre, l, fn, vide) => l.length || vide ? `<section class="pd-jsec"><h3>${titre}<em>${l.length}</em></h3>${l.length ? l.map(fn).join("") : `<p class="pd-muted">${vide}</p>`}</section>` : "";
+  const kpis = [[b.closes.length, "Tâches terminées", ""], [b.rex + " / " + b.closes.length, "REX écrits", ""], [b.creees, "Tâches créées", ""], [b.retards.length, "En retard à ce jour", "is-late"]];
+  area.innerHTML = `<div class="pd">` + P.head("Bilan de la semaine", esc(libelleSemaine(b))) +
+    `<div class="pd-kpis pd-k4">${kpis.map(([n, l, c]) => `<div class="pd-kpi ${c}"><b>${n}</b><span>${l}</span></div>`).join("")}</div>` +
+    sec("Terminées", b.closes, t => ligne(jourClos(t), nom(t) + qui(t) + (o.rex ? ((t.rex || "").trim() ? `<div class="pd-rexbox"><span>REX</span>${esc(t.rex.trim())}</div>` : `<p class="pd-muted">REX à écrire</p>`) : "")), "Aucune tâche terminée cette semaine-là.") +
+    sec("Jalons atteints", b.jalons, jalon) +
+    (o.retards ? sec("En retard à ce jour", b.retards, t => ligne(t.echeance, nom(t) + " " + P.statut(t) + " " + P.rel(t.echeance) + qui(t))) : "") +
+    (o.suite && b.fin >= todayISO() ? sec(`À venir jusqu'au ${esc(frDate(b.fin).slice(0, 5))}`, b.suite, x => x.j ? jalon(x) : ligne(x.date, nom(x.t) + " " + P.statut(x.t) + qui(x.t)), "Aucune échéance posée.") : "") +
+    (o.lignes ? `<section class="pd-jsec"><h3>Points à retenir</h3>${P.lignes(5)}</section>` : "") +
+    P.foot("Bilan de la semaine · " + libelleSemaine(b)) + `</div>`;
+  fitToPage(area, { portrait:true });
 }
 
 /* ── Aujourd'hui (A4 portrait) ── */
@@ -1915,7 +2031,7 @@ function buildPrintCalendrier(opts) {
   const parJour = {};
   const ajout = (iso, it) => (parJour[iso] = parJour[iso] || []).push(it);
   liste.filter(t => t.echeance).forEach(t => ajout(t.echeance, { t, arch:false }));
-  if (o.archives) (o.filtres ? archivesFiltrees() : archived()).forEach(t => ajout(String(t.archivedAt).slice(0, 10), { t, arch:true }));
+  if (o.archives) (o.filtres ? archivesFiltrees() : archived()).forEach(t => ajout(jourClos(t), { t, arch:true }));
   if (o.jalons) liste.forEach(t => jalonsDe(t).forEach(j => ajout(j.date, { t, j })));
   const rang = it => it.j ? -1 : it.arch ? 9 : STATUT_ORDER.indexOf(it.t.statut || "en-cours");
   Object.values(parJour).forEach(l => l.sort((a, b) => rang(a) - rang(b)));
@@ -1969,7 +2085,7 @@ function buildPrintFrise(opts) {
 
   const barre = (t, arch) => {
     let deb = debutTache(t);
-    const fin = arch ? String(t.archivedAt).slice(0, 10) : (t.echeance || today);
+    const fin = arch ? jourClos(t) : (t.echeance || today);
     if (fin < deb) deb = fin;
     return { t, arch, deb, fin, ech: arch ? null : (t.echeance || null),
              retard: !arch && t.echeance && t.echeance < today, sansDate: !arch && !t.echeance };
@@ -2140,7 +2256,7 @@ function buildPrintFiche(t, opts) {
   const liens = t.liens || [], caps = t.captures || [];
 
   let html = `<div class="pd">` +
-    P.head(t.sujet || "Sans sujet", "Fiche tâche" + (t.archived ? " · archivée le " + esc(frDate(String(t.archivedAt).slice(0, 10))) : "")) +
+    P.head(t.sujet || "Sans sujet", "Fiche tâche" + (t.archived ? " · archivée le " + esc(frDate(jourClos(t))) : "")) +
     `<div class="pd-meta6">
       <div><span>${esc(labelOf("statut"))}</span><b>${P.statut(t)}</b></div>
       <div><span>${esc(labelOf("collaboration"))}</span><b>${esc(t.collaboration || "—")}</b></div>
@@ -2314,6 +2430,8 @@ function openCfg() {
   $("#cfg-rex").checked = data.settings.rexRapide !== false;
   $("#cfg-dense").checked = data.settings.dense;
   $("#cfg-theme").value = data.settings.theme || "auto";
+  $("#cfg-matin").checked = data.settings.matin !== false;
+  renderDoublons();
   updateNotifState();
   const bytes = new Blob([JSON.stringify(data)]).size;
   $("#storage-state").textContent = `${live().length} tâche(s) · ${(bytes / 1024).toFixed(1)} Ko dans ce navigateur.`;
@@ -3280,7 +3398,7 @@ function periodBounds(range) {
 function synthData(range) {
   const b = periodBounds(range);
   const list = archived().filter(t => {
-    const d = String(t.archivedAt || "").slice(0, 10);
+    const d = jourClos(t);
     return d && d >= b.from && d <= b.to;
   }).sort((x, y) => String(x.archivedAt).localeCompare(String(y.archivedAt)));
 
@@ -3355,7 +3473,7 @@ function renderSynth() {
         const head = el("div", { class:"synth-item-head" });
         head.appendChild(el("strong", {}, t.sujet || "Sans sujet"));
         head.appendChild(el("span", { class:"synth-when" },
-          frDate(String(t.archivedAt).slice(0, 10)) + (leadTime(t) !== null ? " · " + leadTime(t) + " j" : "")));
+          frDate(jourClos(t)) + (leadTime(t) !== null ? " · " + leadTime(t) + " j" : "")));
         it.appendChild(head);
         if (t.objectif) it.appendChild(el("p", { class:"synth-obj" }, labelOf("objectif") + " : " + t.objectif));
         it.appendChild(el("p", { class:"synth-rex" },
@@ -3382,6 +3500,8 @@ const EXPORT_DOCS = [
     ico:'<rect x="3" y="4" width="18" height="16"/><path d="M3 9h18M7 13h10M7 16.5h7"/>' },
   { k:"jour",  title:"Aujourd'hui", desc:"Retards, échéances et jalons du jour", fmts:["pdf"], land:false,
     ico:'<rect x="5" y="3" width="14" height="18"/><path d="M8 8l1.5 1.5L12 7M14 8.5h2.5M8 14l1.5 1.5L12 13M14 14.5h2.5"/>' },
+  { k:"semaine", title:"Bilan de la semaine", desc:"Tâches terminées, REX et échéances à venir", fmts:["pdf"], land:false,
+    ico:'<rect x="5" y="3" width="14" height="18"/><path d="M8 8l1.5 1.5L12 7M14 8.5h2.5M8 13h8M8 16.5h5"/>' },
   { k:"cal",   title:"Calendrier du mois", desc:"Les échéances d'un mois, à afficher ou à emporter", fmts:["pdf"], land:true,
     ico:'<rect x="3" y="5" width="18" height="16"/><path d="M3 10h18M8 3v4M16 3v4M7 14h3M14 14h3M7 17.5h3"/>' },
   { k:"frise", title:"Frise chronologique", desc:"Le planning des tâches, de la création à l'échéance", fmts:["pdf"], land:true,
@@ -3399,6 +3519,7 @@ const exp = {
   doc:"liste", fmt:"pdf", tache:null,
   liste:{ filtres:true, grouper:true, notes:true, blancs:true, unePage:true },
   jour:{ filtres:true, lignes:true },
+  semaine:{ recul:"0", rex:true, retards:true, suite:true, lignes:true },
   cal:{ mois:null, filtres:true, jalons:true, archives:false, sansDate:true },
   frise:{ periode:"auto", filtres:true, grouper:true, jalons:true, charge:true, archives:false },
   bord:{ prochaines:true, points:false },
@@ -3520,6 +3641,13 @@ function renderExport() {
     titre("Contenu");
     chk("filtres", "Appliquer les filtres actifs", f.length ? f.join(", ") : "Aucun filtre en cours");
     chk("lignes", "Zone de notes", "Des lignes à remplir à la main en bas de page");
+  } else if (cur.k === "semaine") {
+    choix("Semaine", [0, 1, 2, 3, 4].map(n => [String(n), (n === 0 ? "En cours · " : n === 1 ? "Dernière · " : "") + libelleSemaine(bilanSemaine(n)).toLowerCase()]), o.recul, v => { o.recul = v; });
+    titre("Contenu");
+    chk("rex", "Texte des REX", "Et un rappel quand le REX reste à écrire");
+    chk("retards", "Tâches en retard", "À la date d'impression");
+    chk("suite", "Échéances et jalons à venir", "Jusqu'à la fin de la semaine suivante");
+    chk("lignes", "Points à retenir", "Des lignes à remplir à la main en bas de page");
   } else if (cur.k === "cal") {
     const base = new Date();
     const moisOpts = [];
@@ -3602,6 +3730,9 @@ function renderExport() {
       info = exp.fmt === "csv" ? `Fichier .csv · ${P.s(exp.liste.filtres ? n : live().length, "ligne")}` : `A4 paysage · ${P.s(n, "ligne")}` + (exp.liste.unePage ? " · 1 page" : "");
     } else if (cur.k === "jour") {
       info = "A4 portrait · " + dateLongue(todayISO()) + " · 1 page";
+    } else if (cur.k === "semaine") {
+      const b = bilanSemaine(Number(exp.semaine.recul));
+      info = `A4 portrait · ${P.s(b.closes.length, "tâche terminée")} · 1 page`;
     } else if (cur.k === "cal") {
       const [yy, mm] = exp.cal.mois.split("-").map(Number);
       info = "A4 paysage · " + MOIS[mm - 1] + " " + yy + " · 1 page";
@@ -3647,6 +3778,15 @@ function apercuDoc(k) {
       for (let i = 0; i < Math.min(n, 4); i++) corps += ligne(55 + (i * 17) % 40, true);
     });
     if (exp.jour.lignes) for (let i = 0; i < 4; i++) corps += `<div class="pv-row pv-blank"></div>`;
+  } else if (k === "semaine") {
+    const o = exp.semaine, b = bilanSemaine(Number(o.recul));
+    corps = `<div class="pv-kpis pv-k4">${"<i></i>".repeat(4)}</div>`;
+    [["#50BE87", b.closes.length], ["#FF7900", o.retards ? b.retards.length : 0], ["#000000", o.suite ? b.suite.length : 0]].forEach(([c, n]) => {
+      if (!n) return;
+      corps += `<div class="pv-grp"><i style="background:${c}"></i><span></span></div>`;
+      for (let i = 0; i < Math.min(n, 4); i++) corps += ligne(55 + (i * 17) % 40);
+    });
+    if (o.lignes) for (let i = 0; i < 3; i++) corps += `<div class="pv-row pv-blank"></div>`;
   } else if (k === "cal") {
     const [y, m] = exp.cal.mois.split("-").map(Number);
     const dec = (new Date(y, m - 1, 1).getDay() + 6) % 7;
@@ -3657,7 +3797,7 @@ function apercuDoc(k) {
     const parJour = {};
     src.filter(t => t.echeance).forEach(t => (parJour[t.echeance] = parJour[t.echeance] || []).push(PCOUL[t.statut || "en-cours"]));
     if (exp.cal.jalons) src.forEach(t => jalonsDe(t).forEach(j => (parJour[j.date] = parJour[j.date] || []).unshift(j.fait ? "#50BE87" : "#000000")));
-    if (exp.cal.archives) archived().forEach(t => (parJour[String(t.archivedAt).slice(0, 10)] = parJour[String(t.archivedAt).slice(0, 10)] || []).push(PCOUL.archivee));
+    if (exp.cal.archives) archived().forEach(t => (parJour[jourClos(t)] = parJour[jourClos(t)] || []).push(PCOUL.archivee));
     let g = `<div class="pv-cal">`;
     for (let i = 0; i < sem * 7; i++) {
       const iso = ajoutJours(deb, i);
@@ -3706,6 +3846,7 @@ function runExport() {
   closeExport();
   if (d === "liste") doPrint("taches", exp.liste);
   else if (d === "jour") doPrint("jour", exp.jour);
+  else if (d === "semaine") doPrint("semaine", exp.semaine);
   else if (d === "cal") doPrint("calendrier", { ...exp.cal });
   else if (d === "frise") doPrint("frise", { ...exp.frise });
   else if (d === "bord") doPrint("bord", exp.bord);
@@ -3898,7 +4039,7 @@ function renderCalendrier() {
   const parJour = {};
   const ajout = (iso, item) => (parJour[iso] = parJour[iso] || []).push(item);
   actives.filter(t => t.echeance).forEach(t => ajout(t.echeance, { t, arch:false }));
-  if (data.settings.calArchives) archivesFiltrees().forEach(t => ajout(String(t.archivedAt).slice(0, 10), { t, arch:true }));
+  if (data.settings.calArchives) archivesFiltrees().forEach(t => ajout(jourClos(t), { t, arch:true }));
   actives.forEach(t => jalonsDe(t).forEach(j => ajout(j.date, { t, j })));
   const rang = it => it.j ? -1 : it.arch ? 9 : STATUT_ORDER.indexOf(it.t.statut || "en-cours");
   Object.values(parJour).forEach(l => l.sort((a, b) => rang(a) - rang(b) || String(a.t.sujet).localeCompare(String(b.t.sujet), "fr")));
@@ -4147,7 +4288,7 @@ function renderFrise() {
   /* Les barres */
   const barre = (t, arch) => {
     let deb = debutTache(t);
-    let fin = arch ? String(t.archivedAt).slice(0, 10) : (t.echeance || today);
+    let fin = arch ? jourClos(t) : (t.echeance || today);
     if (fin < deb) deb = fin;
     return { t, arch, deb, fin, ech: arch ? null : (t.echeance || null),
              retard: !arch && t.echeance && t.echeance < today, sansDate: !arch && !t.echeance };
@@ -4715,9 +4856,33 @@ function wireJour() {
 
 function setVue(v) {
   if (!["jour", "liste", "calendrier", "frise"].includes(v)) v = "liste";
-  data.settings.vue = v; save();
+  data.settings.vue = v; data.settings.vueAvant = null; save();
   majBoutonsVue();
   renderView();
+}
+/* Première ouverture du jour : « Aujourd'hui ». Ensuite, TAF retrouve la dernière vue choisie. */
+function vueDuMatin() {
+  const s = data.settings, today = todayISO();
+  if (s.matinVu !== today) {
+    s.matinVu = today;
+    if (s.matin && actives().length) {
+      if (s.vue !== "jour") s.vueAvant = s.vue;
+      s.vue = "jour";
+    }
+  } else if (s.vueAvant) { s.vue = s.vueAvant; s.vueAvant = null; }
+  else return;
+  save();
+}
+/* Application restée ouverte depuis la veille : même règle, sans interrompre une saisie */
+function matinAuRetour() {
+  if (data.settings.matinVu === todayISO()) return false;
+  const occupe = view !== "taches" || editing || rexOuvert || /^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || "") ||
+    ["#sheet-backdrop", "#cfg-backdrop", "#synth-backdrop", "#export-backdrop"].some(x => !$(x).hidden);
+  if (occupe) return false;
+  if (data.settings.vueAvant) { data.settings.vue = data.settings.vueAvant; data.settings.vueAvant = null; }
+  vueDuMatin();
+  majBoutonsVue(); renderView();
+  return true;
 }
 function majBoutonsVue() {
   const v = data.settings.vue || "liste";
@@ -4945,6 +5110,7 @@ function wire() {
 
   /* Synthèse REX */
   $("#btn-synth").addEventListener("click", openSynth);
+  $("#btn-bilan").addEventListener("click", () => openExport("semaine"));
   $("#btn-print-bord").addEventListener("click", () => openExport("bord"));
 
   /* Exporter et imprimer */
@@ -4960,6 +5126,7 @@ function wire() {
     save(); applyTheme();
   });
   $("#cfg-theme").addEventListener("change", e => { data.settings.theme = e.target.value; save(); applyTheme(); });
+  $("#cfg-matin").addEventListener("change", e => { data.settings.matin = e.target.checked; save(); });
   $("#synth-close").addEventListener("click", closeSynth);
   $("#synth-print").addEventListener("click", () => doPrint("synthese"));
   $("#synth-range").addEventListener("change", e => { synthRange = e.target.value; renderSynth(); });
@@ -5085,6 +5252,10 @@ function boot() {
     data.settings.design2026 = true;
     touchMeta(); save();
   }
+  /* Rechargement automatique après une mise à jour : on garde la vue en cours */
+  let recharge = false;
+  try { recharge = sessionStorage.getItem("taf-recharge") === "1"; sessionStorage.removeItem("taf-recharge"); } catch (e) {}
+  if (!recharge) vueDuMatin();
   wire();
   majBoutonsVue();
   renderAll();
@@ -5099,6 +5270,7 @@ function boot() {
     navigator.serviceWorker.addEventListener("controllerchange", () => {
       if (avaitUnControleur && !dejaRecharge) {
         dejaRecharge = true;
+        try { sessionStorage.setItem("taf-recharge", "1"); } catch (e) {}
         location.reload();
       }
     });
@@ -5127,7 +5299,7 @@ function boot() {
   setInterval(() => { if (data.sync.enabled && !document.hidden) syncNow(true); }, 300000);
 
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) { refreshCounters(); if (data.settings.vue === "jour") renderJour(); checkReminders(); if (data.sync.enabled) syncNow(true); }
+    if (!document.hidden) { refreshCounters(); if (!matinAuRetour() && data.settings.vue === "jour") renderJour(); checkReminders(); if (data.sync.enabled) syncNow(true); }
   });
   window.addEventListener("online",  () => { if (data.sync.enabled) { syncNow(true); configurerCaptures(); } });
   window.addEventListener("offline", () => setSyncState("offline"));

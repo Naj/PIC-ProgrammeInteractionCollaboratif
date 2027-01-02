@@ -156,6 +156,7 @@
         <p id="bord-date">Situation du jour</p>
       </div>
       <div class="page-head-actions">
+        <button class="ghost-btn" id="btn-bilan">Bilan de la semaine</button>
         <button class="ghost-btn" id="btn-print-bord">Exporter PDF</button>
       </div>
     </div>
@@ -221,6 +222,11 @@
         <ul class="col-list" id="col-list"></ul>
       </section>
       <section class="cfg-block">
+        <h3>Noms en double</h3>
+        <p class="cfg-note">Un même nom de collaboration écrit de plusieurs façons, dans les tâches et les archives. Choisissez celui à garder ; le nombre de tâches est entre parenthèses.</p>
+        <div id="doublons"></div>
+      </section>
+      <section class="cfg-block">
         <h3>Synchronisation</h3>
         <p class="cfg-note">Un même code d'espace sur plusieurs appareils, et tout se retrouve. Le code ne quitte jamais votre navigateur : seule son empreinte est envoyée.</p>
         <div id="sync-form">
@@ -274,6 +280,7 @@
       <section class="cfg-block">
         <h3>Confort</h3>
         <label class="switch-row"><input type="checkbox" id="cfg-sound"><span>Son de validation à l'archivage</span></label>
+        <label class="switch-row"><input type="checkbox" id="cfg-matin"><span>Ouvrir sur « Aujourd'hui » la première fois de la journée</span></label>
         <label class="switch-row"><input type="checkbox" id="cfg-rex"><span>Proposer d'écrire le REX quand je coche une tâche</span></label>
         <label class="field-row"><span>Apparence</span>
           <select id="cfg-theme">

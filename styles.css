@@ -1699,3 +1699,16 @@ body[data-vue="jour"] .table-scroll,body[data-vue="jour"] .hint,body[data-vue="j
 .pd-jour small{font-size:7.5pt;color:#595959}
 .pd-jour p{margin:2pt 0 0;font-size:8.5pt}
 .pd-jour p .pd-box{width:6pt;height:6pt;margin-right:5pt}
+
+
+/* ---------- v26 : noms en double, bilan de la semaine ---------- */
+#doublons{display:flex;flex-direction:column;gap:12px;align-items:stretch}
+.dbl{border:1px solid var(--line);border-left:3px solid var(--o-orange);padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.dbl p{margin:0;font-size:14px;line-height:20px;overflow-wrap:anywhere}
+.dbl-act{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.dbl-act select{flex:1 1 130px;min-width:0;border:1px solid var(--field);height:40px;padding:0 10px;background:var(--input-bg);color:var(--text)}
+.dbl-act .ghost-btn{height:40px;font-size:14px}
+.dbl-main summary{font-size:14px;font-weight:700;cursor:pointer;padding:6px 0}
+.dbl-main .dbl-act{margin-top:6px}
+.pd-kpis.pd-k4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.pd-jour > .pd-date{flex:none;width:28pt;margin-top:2pt}
