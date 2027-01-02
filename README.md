@@ -7,6 +7,21 @@ des fichiers statiques déposés à la racine, prêts pour Cloudflare Pages.
 
 ---
 
+## Nouveautés — agenda, Ctrl+Z, filtres favoris (janvier 2027, v33)
+
+- **Vers mon agenda** (*Exporter et imprimer*) : un fichier `.ics` avec les échéances et les jalons à venir, sur la journée
+  entière, pour Outlook, Google Agenda ou Apple Calendrier. Filtres actifs et rappel la veille au choix. Le fichier est une
+  photo du moment : ce qui change ensuite dans TAF n'y est pas reporté.
+- **Ctrl+Z** annule la dernière action sur les tâches, notes et modèles, même quand le message a disparu ; **Ctrl+Y** (ou
+  Ctrl+Maj+Z) la rétablit. Jusqu'à 50 actions, jusqu'au rechargement de la page. Tout ce qui a été changé pendant qu'une fiche
+  était ouverte compte pour une action. Dans un champ de texte, Ctrl+Z annule la frappe. Ne sont pas concernés : les captures
+  d'écran, les réglages, un import, *Vider la corbeille*, *Tout effacer* et ce qui vient d'un autre appareil.
+- **Filtres favoris** : dès qu'un filtre est actif, *Garder en favori* enregistre la combinaison (recherche, statut,
+  collaboration, tag, échéance), rappelée ensuite en un clic avec son nombre de tâches. *Effacer les filtres* remet tout à zéro.
+  Les favoris suivent la synchronisation.
+
+Fichiers modifiés : `app.js`, `index.html`, `styles.css`, `sw.js` (cache v33), `README.md`. Aucune donnée à migrer.
+
 ## Nouveautés — corbeille, clôture, échéances réparties (janvier 2027, v32)
 
 - **Corbeille** (*Réglages → Corbeille*) : tâches, archives, notes et modèles supprimés se rétablissent pendant 120 jours,
