@@ -41,6 +41,7 @@ export async function onRequest(context) {
     if (path === "push/subscribe"   && request.method === "POST") return await subscribe(request, env);
     if (path === "push/unsubscribe" && request.method === "POST") return await unsubscribe(request, env);
     if (path === "rappels"          && request.method === "GET")  return await rappels(url, env);
+    if (path === "share/revoke"     && request.method === "POST") return await revokeShares(request, env);
     if (path.startsWith("share/")   && request.method === "GET")  return await getShare(path.slice(6), env);
 
     return json({ error: "Route inconnue." }, 404);
@@ -214,6 +215,14 @@ async function unsubscribe(request, env) {
 }
 
 /* ---------- Vue partagée en lecture seule ---------- */
+/* Coupe tous les liens de l'espace, y compris ceux qu'une ancienne version croyait avoir révoqués. */
+async function revokeShares(request, env) {
+  const body = await request.json().catch(() => null);
+  if (!body || !isSpace(body.space)) return json({ error: "Espace invalide." }, 400);
+  const res = await env.DB.prepare(`DELETE FROM shares WHERE space = ?1`).bind(body.space).run();
+  return json({ ok: true, revoques: (res.meta && res.meta.changes) || 0 });
+}
+
 async function getShare(token, env) {
   if (!/^[a-z0-9]{6,64}$/.test(token)) return json({ error: "Lien invalide." }, 400);
 
@@ -265,10 +274,32 @@ async function rappels(url, env) {
       ORDER BY echeance ASC LIMIT 50`
   ).bind(space, limit).all();
 
+  /* Jalons non atteints, d'aujourd'hui à la fin du délai d'alerte */
+  const jalons = (await env.DB.prepare(
+    `SELECT json_extract(j.value, '$.titre') AS titre, json_extract(j.value, '$.date') AS date,
+            json_extract(tasks.payload, '$.sujet') AS sujet
+       FROM tasks, json_each(tasks.payload, '$.jalons') AS j
+      WHERE tasks.space = ?1 AND tasks.deleted = 0 AND tasks.archived = 0
+        AND COALESCE(json_extract(j.value, '$.fait'), 0) = 0
+        AND json_extract(j.value, '$.date') BETWEEN ?2 AND ?3
+      ORDER BY date ASC LIMIT 50`
+  ).bind(space, new Date().toISOString().slice(0, 10), limit).all()).results || [];
+
   const tasks = (rows.results || []).map(r => safeParse(r.payload)).filter(Boolean);
+  const first = tasks.length ? (tasks[0].sujet || "Tâche sans sujet") : null;
+  const jour = iso => String(iso).split("-").reverse().slice(0, 2).join("/");
+  const phrases = [];
+  if (tasks.length === 1) phrases.push(`« ${first} » arrive à échéance.`);
+  if (tasks.length > 1) phrases.push(`${tasks.length} tâches arrivent à échéance, dont « ${first} ».`);
+  if (jalons.length) {
+    const j = jalons[0];
+    phrases.push(`Jalon « ${j.titre} » le ${jour(j.date)} (${j.sujet || "Sans sujet"})` +
+      (jalons.length > 1 ? `, et ${jalons.length - 1} autre${jalons.length > 2 ? "s" : ""}.` : "."));
+  }
   return json({
-    count: tasks.length,
-    first: tasks.length ? (tasks[0].sujet || "Tâche sans sujet") : null,
-    echeance: tasks.length ? tasks[0].echeance : null
+    count: tasks.length + jalons.length,
+    first: first || (jalons.length ? jalons[0].titre : null),
+    echeance: tasks.length ? tasks[0].echeance : null,
+    texte: phrases.join(" ")
   });
 }

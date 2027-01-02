@@ -1571,3 +1571,60 @@ body:has(.fr-row.is-moving){cursor:grabbing;user-select:none}
 .pv-charge i.is-pic{background:#FF7900}
 .pv-body:has(.pv-charge){display:flex;flex-direction:column;min-height:0}
 .pv-body:has(.pv-charge) .pv-frise{flex:0 1 auto;min-height:0;overflow:hidden}
+
+/* ============ v23 : REX au moment de cocher, REX similaires, étapes, jalons au calendrier ============ */
+.rex-vite{
+  background:var(--sheet);color:var(--text);border:1px solid var(--strong);border-top:4px solid var(--o-orange);
+  box-shadow:var(--shadow);padding:16px;display:flex;flex-direction:column;gap:12px;animation:toastIn .3s cubic-bezier(.2,1,.4,1);
+}
+.rv-tete{display:flex;align-items:flex-start;gap:12px}
+.rv-tete > div{flex:1;min-width:0}
+.rv-tete .link-btn{flex:none;font-size:13px;line-height:18px}
+.rv-sur{margin:0;font-size:12px;line-height:16px;color:var(--text-2)}
+.rv-tete h3{margin:2px 0 0;font-size:16px;line-height:22px;overflow-wrap:anywhere}
+.rv-pied{display:flex;justify-content:flex-end;gap:8px}
+@media(prefers-reduced-motion:reduce){.rex-vite{animation:none}}
+
+.sim{border:1px solid var(--line);box-shadow:inset 3px 0 0 var(--o-green);padding:10px 12px 4px 15px}
+.sim-t{margin:0 0 4px;font-size:12px;line-height:16px;font-weight:700;color:var(--text-2)}
+.sim-i{border-top:1px solid var(--line)}
+.sim-i summary{padding:8px 0;cursor:pointer;display:flex;gap:8px}
+.sim-i summary::-webkit-details-marker{display:none}
+.sim-i summary::before{content:"+";flex:none;width:14px;font-weight:700;line-height:20px}
+.sim-i[open] summary::before{content:"–"}
+.sim-s{display:flex;flex-direction:column;min-width:0;flex:1}
+.sim-s b{font-size:14px;line-height:20px;overflow-wrap:anywhere}
+.sim-s small{font-size:12px;line-height:16px;color:var(--text-2)}
+.sim-x{font-size:13px;line-height:18px;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sim-i[open] .sim-x{display:none}
+.sim-rex{margin:0 0 10px 22px;font-size:14px;line-height:20px;white-space:pre-wrap;overflow-wrap:anywhere}
+
+.etp-jauge,.etp-pill i,.fr-prog,.pf-prog{background:linear-gradient(var(--fait),var(--fait)) 0 0/var(--p) 100% no-repeat var(--reste)}
+.etp-jauge{--fait:var(--o-green);--reste:var(--line);height:6px}
+.etp-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}
+.etp-item{display:grid;grid-template-columns:auto minmax(0,1fr) 32px;gap:8px;align-items:center}
+.form-field .etp-item input[type=text]{border-color:transparent;background:transparent;padding:6px 8px}
+.form-field .etp-item input[type=text]:hover{border-color:var(--line)}
+.form-field .etp-item.is-fait input[type=text]{color:var(--text-2);text-decoration:line-through;text-decoration-color:var(--o-green)}
+.etp-pill{display:inline-flex;align-items:center;gap:5px;font-size:12px;line-height:16px;font-weight:700;color:var(--text-2);white-space:nowrap}
+.etp-pill i{--fait:var(--o-green);--reste:var(--line);display:block;width:34px;height:6px}
+.trouve{font-size:12px;line-height:16px;color:var(--text);box-shadow:inset 0 -2px 0 var(--o-yellow)}
+.rex-main > .trouve{align-self:flex-start}
+.fr-prog{--fait:#000000;--reste:rgba(255,255,255,.75);position:absolute;left:3px;right:3px;bottom:3px;height:4px;pointer-events:none}
+.fr-bar.is-sansdate .fr-prog{--fait:var(--strong);--reste:var(--line)}
+
+.cal-los{flex:none;display:inline-block;width:9px;height:9px;margin:0 3px;background:var(--bg);border:2px solid var(--strong);transform:rotate(45deg)}
+.cal-los.is-fait{background:var(--o-green)}
+.cal-chip.is-jalon{display:flex;align-items:center;gap:4px;padding-left:4px;box-shadow:none;border-color:var(--field);background:var(--bg-soft)}
+.cal-chip.is-jalon .cal-chip-t{overflow:hidden;text-overflow:ellipsis}
+@media(max-width:720px){.cal-chip.is-jalon{display:none}}
+.cal-dots i.is-jalon{background:var(--bg);border:1.5px solid var(--strong);transform:rotate(45deg)}
+.cal-dots i.is-jalon.is-fait{background:var(--o-green)}
+
+.pd-ev.is-jalon{box-shadow:none;background:#F2F2F2;border-color:#8F8F8F;padding-left:3pt;font-weight:700}
+.pd-ev.is-jalon i{display:inline-block;box-sizing:border-box;width:5pt;height:5pt;margin:0 3pt 0 1pt;border:1pt solid #000000;background:#FFFFFF;transform:rotate(45deg)}
+.pd-ev.is-jalon.is-fait i{background:#50BE87}
+.pd-etapes{column-count:2;column-gap:16pt}
+.pd-etapes p{break-inside:avoid;margin:0 0 2pt;padding-left:14pt;text-indent:-14pt}
+.pd-etapes .pd-box{margin-right:6pt;text-indent:0}
+.pf-prog{--fait:#000000;--reste:#FFFFFF;position:absolute;top:9px;height:2.5px;z-index:2}

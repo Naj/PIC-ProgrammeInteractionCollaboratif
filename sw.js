@@ -6,7 +6,7 @@
    immédiatement, sans vider quoi que ce soit à la main, tout
    en gardant l'application utilisable hors ligne.
    ============================================================ */
-const CACHE = "taf-majin-v22";
+const CACHE = "taf-majin-v23";
 
 /* Ressources figées : elles ne changent qu'en cas de refonte visuelle. */
 const STATIC = [
@@ -108,7 +108,7 @@ self.addEventListener("push", event => {
         const res = await fetch(`/api/rappels?space=${space}`, { cache: "no-store" });
         const d = await res.json();
         if (!d || !d.count) return;              // plus rien à signaler : on se tait
-        body = d.count === 1
+        body = d.texte ? d.texte : d.count === 1
           ? `« ${d.first} » arrive à échéance.`
           : `${d.count} tâches arrivent à échéance, dont « ${d.first} ».`;
       } catch (e) { /* on garde le message générique */ }

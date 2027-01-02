@@ -29,7 +29,7 @@ const COL_WIDTH = { date:7, sujet:12, collaboration:10, objectif:10,
                     echeance:9, action:15, commentaire:17, rex:15 };
 
 const DEFAULT_SETTINGS = {
-  reminders:true, lead:1, sound:true, dense:false, intro:true, introSon:true,
+  reminders:true, lead:1, sound:true, rexRapide:true, dense:false, intro:true, introSon:true,
   sortKey:"echeance", sortDir:"asc",
   vue:"liste",           // liste | calendrier | frise
   friseZoom:"mois",      // semaine | mois | trimestre
@@ -46,9 +46,10 @@ function taskDefaults() {
     statut:"en-cours",   // en-cours | en-attente | bloquee | deleguee
     tags:[],             // ["formation","déploiement",…]
     score:null,          // 1-5 étoiles, posé à l'archivage
-    recurrence:null,     // null | { freq:"semaine"|"mois"|"trimestre", count:0 }
+    recurrence:null,     // null | { freq:"semaine"|"mois"|"trimestre", count:0, jour:31 } — jour : quantième visé
     linkedTo:[],         // [id, id, …]
     jalons:[],           // [{id,titre,date,fait}] — dates clés affichées sur la frise
+    etapes:[],           // [{id,titre,fait}] — étapes à cocher, dans l'ordre
     comments:[],         // [{id,texte,at,updatedAt}] — stocké localement, sync par D1
     shareToken:null      // token de partage lecture seule
   };
@@ -136,11 +137,14 @@ function svgSpan(cls, svg, label) {
    est active et le bucket R2 relié, les envoie sur Cloudflare R2. */
 const PJ = () => (window.TAF && window.TAF.piecesJointes) ? window.TAF : null;
 const aDesPJ = t => !!((t.liens || []).length || (t.captures || []).length);
-const aDuContenu = t => aDesPJ(t) || (t.jalons || []).length > 0;
+const aDuContenu = t => aDesPJ(t) || (t.jalons || []).length > 0 || (t.etapes || []).length > 0;
 /* Jalons datés, du plus ancien au plus lointain */
 const jalonsDe = t => (t.jalons || []).filter(j => j && j.date).slice().sort((a, b) => a.date.localeCompare(b.date));
 /* Copie des jalons pour une nouvelle tâche : nouveaux identifiants, à refaire, décalés si besoin */
-const copierJalons = (t, jours) => jalonsDe(t).map(j => ({ ...j, id: uid(), fait:false, date: jours ? ajoutJours(j.date, jours) : j.date }));
+const copierJalons = (t, jours) => jalonsDe(t).map(j => ({ ...j, id: uid(), fait:false, notifiedFor:undefined, date: jours ? ajoutJours(j.date, jours) : j.date }));
+/* Étapes à cocher : avancement, et copie remise à zéro */
+const avancement = t => { const l = t.etapes || []; return l.length ? { n:l.filter(e => e.fait).length, sur:l.length } : null; };
+const copierEtapes = t => (t.etapes || []).map(e => ({ id: uid(), titre:e.titre, fait:false }));
 /* Copie des liens avec de nouveaux identifiants (duplication, récurrence) */
 const copierLiens = liens => (liens || []).map(l => ({ ...l, id: uid() }));
 
@@ -149,7 +153,7 @@ let data = load();
 let view = "taches";
 let filters = { q:"", collab:"", ech:"", tag:"", statut:"", qArch:"", collabArch:"", tagArch:"", rexTodo:false };
 let editing = null;          // fonction de validation de la cellule en cours
-let lastUndo = null;         // { type, task }
+let lastUndo = null;         // { type, id, suite } — suite : tâche récurrente créée par l'archivage
 
 function load() {
   let raw = null;
@@ -259,10 +263,43 @@ function statusOf(t) {
 }
 
 /* ---------- Filtrage & tri ---------- */
+/* Recherche sans accents ni majuscules, dans toute la tâche : chaque mot saisi doit s'y trouver. */
+const sansAccent = s => String(s == null ? "" : s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+const motsDe = q => sansAccent(q).split(/\s+/).filter(Boolean);
+function champsRecherche(t) {
+  return [
+    ...cols().map(c => [c.label, c.type === "date" ? (t[c.key] || "") + " " + frDate(t[c.key]) : c.type === "statut" ? cellValue(t, c) : t[c.key]]),
+    ["tags", (t.tags || []).join(" ")],
+    ["étapes", (t.etapes || []).map(e => e.titre).join(" ")],
+    ["jalons", jalonsDe(t).map(j => j.titre + " " + frDate(j.date)).join(" ")],
+    ["journal de bord", (t.comments || []).filter(c => !c.deleted).map(c => c.texte).join(" ")],
+    ["liens", (t.liens || []).map(l => (l.titre || "") + " " + (l.url || "")).join(" ")],
+    ["captures", (t.captures || []).map(c => c.nom || "").join(" ")]
+  ].map(([nom, v]) => [nom, sansAccent(v)]);
+}
 function matches(t, q) {
-  if (!q) return true;
-  const s = q.toLowerCase();
-  return cols().some(c => String(t[c.key] || "").toLowerCase().includes(s));
+  const mots = motsDe(q);
+  if (!mots.length) return true;
+  const champs = champsRecherche(t);
+  return mots.every(m => champs.some(c => c[1].includes(m)));
+}
+/* Dit où se trouve le mot cherché quand rien de visible ne l'explique */
+function trouveDans(t, q, visible) {
+  const mots = motsDe(q);
+  if (!mots.length) return null;
+  const vu = sansAccent(visible), champs = champsRecherche(t);
+  const noms = [...new Set(mots.filter(m => !vu.includes(m)).map(m => (champs.find(c => c[1].includes(m)) || [""])[0]).filter(Boolean))];
+  return noms.length ? el("span", { class:"trouve" }, "trouvé dans : " + noms.join(", ")) : null;
+}
+/* Avancement des étapes : « 2/5 » et une petite jauge */
+function pastilleEtapes(t) {
+  const a = avancement(t);
+  if (!a) return null;
+  const s = el("span", { class:"etp-pill" + (a.n === a.sur ? " is-full" : ""), title:a.n + " étape" + (a.n > 1 ? "s" : "") + " sur " + a.sur });
+  const j = el("i", { "aria-hidden":"true" });
+  j.style.setProperty("--p", Math.round(a.n / a.sur * 100) + "%");
+  s.append(j, el("span", { class:"sr-only" }, "Étapes : "), a.n + "/" + a.sur);
+  return s;
 }
 function filteredActives() {
   let list = actives().filter(t => matches(t, filters.q));
@@ -395,6 +432,10 @@ function rowFor(t, i) {
       (t.tags || []).forEach(tg => meta.appendChild(el("span", { class:tagCls(tg) }, tg)));
       if (t.date && !visCols().some(x => x.key === "date")) meta.appendChild(el("span", { class:"sujet-date" }, "créée le " + frDate(t.date)));
       if (PJ() && aDesPJ(t)) meta.appendChild(PJ().piecesJointes.indicateurs(t));
+      const etp = pastilleEtapes(t);
+      if (etp) meta.appendChild(etp);
+      const ou = trouveDans(t, filters.q, [t.sujet, ...(t.tags || []), ...visCols().map(x => cellValue(t, x))].join(" "));
+      if (ou) meta.appendChild(ou);
       if (meta.childNodes.length) cell.appendChild(meta);
     } else if (c.key === "collaboration") {
       if (shown) {
@@ -656,6 +697,7 @@ function duplicateTask(id) {
     linkedTo: [],
     liens: copierLiens(src.liens),
     jalons: copierJalons(src, 0).filter(j => j.date >= todayISO()),   // la copie démarre aujourd'hui
+    etapes: copierEtapes(src),
     captures: [],            // recopiées juste après, avec leurs propres identifiants
     notifiedFor: undefined,
     createdAt: now,
@@ -688,6 +730,7 @@ function archiveTask(id, sourceEl, depuis) {
   ding();
   const tr = $(`tr[data-id="${id}"]`);
   const finish = () => {
+    let suite = null;          // prochaine occurrence d'une tâche récurrente
     t.archived = true;
     t.archivedAt = new Date().toISOString();
     touch(t);
@@ -696,26 +739,101 @@ function archiveTask(id, sourceEl, depuis) {
   if (t.recurrence && t.recurrence.freq) {
     const next = { ...t, id:uid(), archived:false, archivedAt:undefined,
                    rex:"", score:null, comments:[], linkedTo:[],
-                   liens:copierLiens(t.liens), captures:[],
+                   liens:copierLiens(t.liens), captures:[], etapes:copierEtapes(t), notifiedFor:undefined,
                    createdAt:new Date().toISOString(), updatedAt:new Date().toISOString() };
-    const base = t.echeance ? new Date(t.echeance + "T00:00:00") : new Date();
-    const steps = { semaine:7, mois:30, trimestre:91 };
-    base.setDate(base.getDate() + (steps[t.recurrence.freq] || 7));
-    next.echeance = todayISO(base);
-    next.jalons = copierJalons(t, steps[t.recurrence.freq] || 7);   // les jalons suivent la nouvelle échéance
+    const base = t.echeance || todayISO();
+    const suivante = echeanceSuivante(base, t.recurrence);
+    next.echeance = suivante.iso;
+    next.jalons = copierJalons(t, ecartJours(base, suivante.iso));   // les jalons suivent la nouvelle échéance
     next.date = todayISO();
-    next.recurrence = { ...t.recurrence, count:(t.recurrence.count||0) + 1 };
+    next.recurrence = { ...t.recurrence, count:(t.recurrence.count||0) + 1, jour:suivante.jour };
+    suite = { id:next.id, le:next.updatedAt };
     data.tasks.unshift(next);
     toast(`Tâche récurrente replanifiée au ${frDate(next.echeance)}.`, "ok");
   }
 
     save(); queueSync();
     renderTable(); renderArchives(); renderBoard();
-    lastUndo = { type:"archive", id };
-    toast(`« ${t.sujet || "Tâche"} » archivée. Pensez à écrire le REX.`, "ok", "Annuler", () => undo());
+    const action = lastUndo = { type:"archive", id, suite };
+    /* Le REX s'ouvre quand les éclats de cubes retombent */
+    const eclats = (sourceEl || depuis) && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    proposerRex(t, action, eclats ? (tr ? 500 : 900) : 0);
   };
   if (tr) { tr.classList.add("is-leaving"); setTimeout(finish, 420); } else finish();
 }
+/* Prochaine échéance d'une tâche récurrente, au même quantième.
+   Le 31 devient le dernier jour des mois plus courts, puis redevient le 31 ensuite. */
+function echeanceSuivante(iso, rec) {
+  const d = dateDe(iso);
+  const pas = { mois:1, trimestre:3 }[rec.freq];
+  if (!pas) return { iso: ajoutJours(iso, 7), jour: undefined };
+  const dernier = (a, m) => new Date(a, m + 1, 0).getDate();
+  const finDeMois = d.getDate() === dernier(d.getFullYear(), d.getMonth());
+  const jour = finDeMois && rec.jour > d.getDate() ? rec.jour : d.getDate();
+  const cible = new Date(d.getFullYear(), d.getMonth() + pas, 1);
+  cible.setDate(Math.min(jour, dernier(cible.getFullYear(), cible.getMonth())));
+  return { iso: isoLocal(cible), jour };
+}
+
+/* ---------- REX au moment de cocher ----------
+   Une carte facultative, sans bloquer l'écran : ce qui est écrit est gardé au fil de la frappe. */
+let rexOuvert = null;        // { t, action, minuteur, carte }
+function toastArchivee(t, action) {
+  toast(`« ${t.sujet || "Tâche"} » archivée.` + ((t.rex || "").trim() ? "" : " Pensez à écrire le REX."), "ok", "Annuler", () => undo(action));
+}
+function fermerRex(remplace) {
+  const r = rexOuvert;
+  if (!r) return;
+  rexOuvert = null;
+  clearTimeout(r.minuteur);
+  if (r.carte) { r.carte.remove(); renderArchives(); }
+  if (remplace && r.t.archived) toastArchivee(r.t, r.action);      // l'annulation reste possible
+}
+function proposerRex(t, action, attente) {
+  fermerRex(true);
+  if (data.settings.rexRapide === false || (t.rex || "").trim()) { toastArchivee(t, action); return; }
+  const r = rexOuvert = { t, action, carte:null };
+  r.minuteur = setTimeout(() => {
+    if (["#sheet-backdrop", "#cfg-backdrop", "#export-backdrop", "#synth-backdrop"].some(s => !$(s).hidden)) { fermerRex(true); return; }
+    r.carte = carteRex(r);
+    $("#toasts").appendChild(r.carte);
+    /* Au clavier d'un ordinateur, on peut écrire tout de suite ; sur téléphone, le clavier ne surgit pas. */
+    if (matchMedia("(hover: hover) and (pointer: fine)").matches) $("textarea", r.carte).focus({ preventScroll:true });
+  }, attente);
+}
+function carteRex(r) {
+  const t = r.t;
+  const carte = el("section", { class:"rex-vite", role:"group", "aria-labelledby":"rv-titre" });
+  const tete = el("div", { class:"rv-tete" });
+  const tt = el("div");
+  tt.append(el("p", { class:"rv-sur" }, "Tâche terminée · REX facultatif"), el("h3", { id:"rv-titre" }, t.sujet || "Sans sujet"));
+  const annuler = el("button", { type:"button", class:"link-btn" }, "Annuler l'archivage");
+  annuler.addEventListener("click", () => { fermerRex(); undo(r.action); });
+  tete.append(tt, annuler);
+
+  const champ = el("div", { class:"form-field is-rex" });
+  champ.appendChild(el("label", { for:"rv-texte" }, labelOf("rex")));
+  const ta = el("textarea", { id:"rv-texte", rows:"3", placeholder:"Ce qui a marché, ce que je referais autrement." });
+  ta.addEventListener("input", () => { t.rex = ta.value; touch(t); save(); queueSync(); });
+  champ.appendChild(ta);
+
+  const pied = el("div", { class:"rv-pied" });
+  const tard = el("button", { type:"button", class:"ghost-btn" }, "Plus tard");
+  const ok = el("button", { type:"button", class:"primary-btn" }, "Enregistrer");
+  tard.addEventListener("click", () => fermerRex());
+  ok.addEventListener("click", () => { fermerRex(); if ((t.rex || "").trim()) toast("REX enregistré dans les archives.", "ok"); });
+  pied.append(tard, ok);
+  carte.addEventListener("keydown", e => {
+    if (e.key === "Escape") { e.stopPropagation(); fermerRex(); }
+    else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); ok.click(); }
+  });
+  const c = cols().find(x => x.key === "score");
+  carte.append(tete, champ);
+  if (c) carte.appendChild(sheetScore(t, c, false));
+  carte.appendChild(pied);
+  return carte;
+}
+
 function restoreTask(id) {
   const t = data.tasks.find(x => x.id === id);
   if (!t) return;
@@ -731,14 +849,21 @@ function deleteTask(id) {
   t.deletedAt = new Date().toISOString();
   touch(t);
   save(); queueSync(); renderTable(); renderArchives(); renderBoard();
-  lastUndo = { type:"delete", id };
-  toast(`« ${t.sujet || "Tâche"} » supprimée.`, "warn", "Annuler", () => undo());
+  const action = lastUndo = { type:"delete", id };
+  toast(`« ${t.sujet || "Tâche"} » supprimée.`, "warn", "Annuler", () => undo(action));
 }
-function undo() {
-  if (!lastUndo) return;
-  if (lastUndo.type === "archive") restoreTask(lastUndo.id);
-  else if (lastUndo.type === "delete") {
-    const t = data.tasks.find(x => x.id === lastUndo.id);
+/* action : ce que propose d'annuler le message cliqué, même si autre chose a été fait depuis */
+function undo(action) {
+  const a = action || lastUndo;
+  if (!a) return;
+  if (a.type === "archive") {
+    /* La prochaine occurrence créée par l'archivage s'en va aussi, sauf si elle a déjà été modifiée. */
+    const s = a.suite && data.tasks.find(x => x.id === a.suite.id);
+    if (s && !s.deleted && s.updatedAt === a.suite.le) { s.deleted = true; s.deletedAt = new Date().toISOString(); touch(s); }
+    restoreTask(a.id);
+  }
+  else if (a.type === "delete") {
+    const t = data.tasks.find(x => x.id === a.id);
     if (t) {
       delete t.deleted; delete t.deletedAt;
       touch(t);
@@ -825,6 +950,7 @@ function buildSheetPJ(t, body) {
 function openSheet(id, opts) {
   const t = data.tasks.find(x => x.id === id);
   if (!t) return;
+  fermerRex();
   demonterPJ();
   sheetId = id;
   sheetIsNew = !!(opts && opts.isNew);
@@ -838,11 +964,12 @@ function openSheet(id, opts) {
   const body = $("#sheet-body");
   body.innerHTML = "";
   const col = k => cols().find(c => c.key === k);
-  const ordre = ["sujet", "statut", "collaboration", "echeance", "date", "score", "tags", "objectif", "action", "commentaire", "rex"];
+  const ordre = ["sujet", "statut", "collaboration", "echeance", "date", "score", "tags", "objectif", "action", "etapes", "commentaire", "rex"];
   const demi = { collaboration:1, echeance:1, date:1, score:1 };
 
   ordre.forEach(k => {
-    if (k === "tags") { body.appendChild(sheetTags(t)); return; }
+    if (k === "tags") { body.appendChild(sheetTags(t)); if (!t.archived) body.appendChild(sheetSimilaires(t)); return; }
+    if (k === "etapes") { body.appendChild(sheetEtapes(t)); return; }
     const c = col(k);
     if (!c) return;
     if (c.type === "statut") body.appendChild(sheetStatut(t, c));
@@ -904,8 +1031,103 @@ function sheetField(t, c, half) {
     t[c.key] = f.value;
     touch(t); save(); queueSync();
     if (c.key === "sujet") $("#sheet-title").textContent = f.value || "Nouvelle tâche";
+    if (majSimilaires && (c.key === "sujet" || c.key === "collaboration")) majSimilaires();
     majBadge();
   });
+  return wrap;
+}
+
+/* REX qui resservent : les archives ayant la même collaboration ou un tag en commun.
+   Un mot du sujet partagé ne suffit pas, mais il fait remonter le REX. */
+let majSimilaires = null;
+function rexSimilaires(t) {
+  const noms = v => String(v || "").split(/[,;/&+]|\bet\b/).map(x => sansAccent(x).trim()).filter(Boolean);
+  const mots = v => new Set(sansAccent(v).split(/[^a-z0-9]+/).filter(m => m.length > 3));
+  const mesNoms = noms(t.collaboration), mesTags = (t.tags || []).map(sansAccent), mesMots = mots(t.sujet);
+  if (!mesNoms.length && !mesTags.length) return [];
+  return archived().filter(a => a.id !== t.id && (a.rex || "").trim()).map(a => {
+    const communs = (a.tags || []).filter(tg => mesTags.includes(sansAccent(tg)));
+    const collab = noms(a.collaboration).some(n => mesNoms.includes(n));
+    const proches = [...mots(a.sujet)].filter(m => mesMots.has(m)).length;
+    return { a, communs, collab, pts: communs.length * 3 + (collab ? 2 : 0) + ((communs.length || collab) ? proches : 0) };
+  }).filter(x => x.pts > 0)
+    .sort((x, y) => y.pts - x.pts || String(y.a.archivedAt || "").localeCompare(String(x.a.archivedAt || "")));
+}
+function sheetSimilaires(t) {
+  const box = el("section", { class:"sim", "aria-label":"REX passés utiles" });
+  majSimilaires = () => {
+    const tous = rexSimilaires(t), liste = tous.slice(0, 3);
+    const ouverts = $$("details[open]", box).map(d => d.dataset.id);
+    box.hidden = !liste.length;
+    box.innerHTML = "";
+    if (!liste.length) return;
+    box.appendChild(el("p", { class:"sim-t" }, "Déjà vécu · " + tous.length + " REX" + (tous.length > liste.length ? ", les " + liste.length + " plus proches" : "")));
+    liste.forEach(({ a, communs, collab }) => {
+      const d = el("details", { class:"sim-i", "data-id":a.id });
+      if (ouverts.includes(a.id)) d.open = true;
+      const s = el("summary");
+      const txt = el("span", { class:"sim-s" });
+      txt.append(el("b", {}, a.sujet || "Sans sujet"),
+                 el("small", {}, [collab ? a.collaboration : "", ...communs.map(x => "tag " + x), "clos le " + frDate(String(a.archivedAt || "").slice(0, 10))].filter(Boolean).join(" · ")),
+                 el("span", { class:"sim-x" }, a.rex.trim()));
+      s.appendChild(txt);
+      d.append(s, el("p", { class:"sim-rex" }, a.rex.trim()));
+      box.appendChild(d);
+    });
+  };
+  majSimilaires();
+  return box;
+}
+
+/* Étapes à cocher : Entrée ajoute, plusieurs lignes collées donnent plusieurs étapes */
+let etapeEnAttente = null;     // ajoute une étape tapée mais restée sans Entrée
+function sheetEtapes(t) {
+  const wrap = el("div", { class:"form-field etp-field" });
+  const lab = el("label", { for:"e-titre" });
+  const jauge = el("div", { class:"etp-jauge", "aria-hidden":"true" });
+  const ul = el("ul", { class:"etp-list" });
+  const change = () => { touch(t); save(); queueSync(); entete(); };
+  const entete = () => {
+    const a = avancement(t);
+    lab.textContent = "Étapes" + (a ? ` · ${a.n} sur ${a.sur}` : "");
+    jauge.hidden = !a;
+    jauge.style.setProperty("--p", a ? Math.round(a.n / a.sur * 100) + "%" : "0%");
+  };
+  const rendre = () => {
+    ul.innerHTML = "";
+    (t.etapes || []).forEach(e => {
+      const li = el("li", { class:"etp-item" + (e.fait ? " is-fait" : "") });
+      const ck = el("input", { type:"checkbox", "aria-label":`Étape « ${e.titre} » faite` });
+      ck.checked = !!e.fait;
+      ck.addEventListener("change", () => { e.fait = ck.checked; li.classList.toggle("is-fait", e.fait); change(); });
+      const ti = el("input", { type:"text", "aria-label":"Intitulé de l'étape", maxlength:"160" });
+      ti.value = e.titre;
+      ti.addEventListener("input", () => { if (ti.value.trim()) { e.titre = ti.value.trim(); change(); } });
+      ti.addEventListener("blur", () => { ti.value = e.titre; });
+      ti.addEventListener("keydown", ev => { if (ev.key === "Enter") { ev.preventDefault(); nt.focus(); } });
+      const rm = el("button", { type:"button", class:"note-x", title:"Retirer l'étape", "aria-label":`Retirer l'étape « ${e.titre} »` }, "✕");
+      rm.addEventListener("click", () => { t.etapes = (t.etapes || []).filter(x => x.id !== e.id); change(); rendre(); nt.focus(); });
+      li.append(ck, ti, rm);
+      ul.appendChild(li);
+    });
+    entete();
+  };
+  const nt = el("input", { type:"text", id:"e-titre", placeholder:"Ajouter une étape, puis Entrée", autocomplete:"off", maxlength:"160" });
+  const ajouter = texte => {
+    const l = String(texte).split(/\r?\n/).map(x => x.replace(/^\s*[-•*☐]\s+/, "").trim().slice(0, 160)).filter(Boolean);
+    if (!l.length) return;
+    t.etapes = [...(t.etapes || []), ...l.map(titre => ({ id:uid(), titre, fait:false }))];
+    nt.value = "";
+    change(); rendre();
+  };
+  nt.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); ajouter(nt.value); } });
+  nt.addEventListener("paste", e => {
+    const txt = (e.clipboardData || window.clipboardData).getData("text");
+    if (/\n/.test(txt.trim())) { e.preventDefault(); ajouter(nt.value + txt); }
+  });
+  etapeEnAttente = () => ajouter(nt.value);
+  rendre();
+  wrap.append(lab, jauge, ul, nt);
   return wrap;
 }
 
@@ -937,13 +1159,13 @@ function buildSheetJalons(t, body) {
       maj();
       ck.addEventListener("change", () => { j.fait = ck.checked; li.classList.toggle("is-fait", j.fait); change(); maj(); });
       ti.addEventListener("input", () => { j.titre = ti.value.trim() || "Jalon"; change(); });
-      da.addEventListener("change", () => { if (!da.value) { da.value = j.date; return; } j.date = da.value; change(); maj(); });
+      da.addEventListener("change", () => { if (!da.value) { da.value = j.date; return; } j.date = da.value; j.notifiedFor = undefined; change(); maj(); });
       const rm = el("button", { type:"button", class:"note-x", title:"Retirer le jalon", "aria-label":`Retirer le jalon « ${j.titre} »` }, "✕");
       rm.addEventListener("click", () => { t.jalons = (t.jalons || []).filter(x => x.id !== j.id); change(); rendre(); nt.focus(); });
       li.append(ck, ti, da, rel, rm);
       ul.appendChild(li);
     });
-    if (!liste.length) ul.appendChild(el("li", { class:"cfg-note" }, "Aucun jalon. Ajoutez les dates clés : elles apparaissent en losanges sur la frise."));
+    if (!liste.length) ul.appendChild(el("li", { class:"cfg-note" }, "Aucun jalon. Ajoutez les dates clés : elles apparaissent en losanges sur la frise et dans le calendrier."));
   };
 
   const add = el("div", { class:"jal-add" });
@@ -1016,7 +1238,7 @@ function sheetTags(t) {
   const dl = el("datalist", { id:"tags-connus" });
   [...new Set(live().flatMap(x => x.tags || []))].sort((a, b) => a.localeCompare(b, "fr"))
     .forEach(tg => dl.appendChild(el("option", { value:tg })));
-  const changed = () => { touch(t); save(); queueSync(); refreshTagSelects(); };
+  const changed = () => { touch(t); save(); queueSync(); refreshTagSelects(); if (majSimilaires) majSimilaires(); };
   const render = () => {
     $$(".tag-chip", row).forEach(n => n.remove());
     (t.tags || []).forEach(tg => {
@@ -1051,6 +1273,7 @@ function sheetTags(t) {
 /* Validation : une nouvelle tâche restée entièrement vide est abandonnée */
 function validateSheet() {
   if (jalonEnAttente) jalonEnAttente();
+  if (etapeEnAttente) etapeEnAttente();
   const t = data.tasks.find(x => x.id === sheetId);
   if (t && sheetIsNew) {
     const keys = ["sujet","collaboration","objectif","echeance","action","commentaire","rex"];
@@ -1067,6 +1290,8 @@ function validateSheet() {
 }
 function closeSheet() {
   if (jalonEnAttente) { jalonEnAttente(); jalonEnAttente = null; }
+  if (etapeEnAttente) { etapeEnAttente(); etapeEnAttente = null; }
+  majSimilaires = null;
   demonterPJ();
   $("#sheet-backdrop").hidden = true;
   document.body.style.overflow = "";
@@ -1134,6 +1359,8 @@ function renderArchives() {
       o.append(el("strong", {}, labelOf("objectif") + " · "), t.objectif);
       main.appendChild(o);
     }
+    const ou = trouveDans(t, filters.qArch, [t.sujet, t.collaboration, t.objectif, t.rex, ...(t.tags || [])].join(" "));
+    if (ou) main.appendChild(ou);
     const aDesCaptures = PJ() && (t.captures || []).length;
     if ((t.rex || "").trim()) {
       main.appendChild(el("div", { class:"rex-text" }, t.rex));
@@ -1381,7 +1608,7 @@ function buildPrintListe(area, mode, opts) {
   const ths = `<th class="pd-ck"></th>` + pc.map(c => `<th style="width:${((W[c.key] || 12) / tot * 96).toFixed(1)}%">${esc(c.label)}</th>`).join("");
 
   const cell = (t, c) => {
-    if (c.key === "sujet") return `<td class="pd-sujet"><b>${esc(t.sujet || "Sans sujet")}</b>${(t.tags || []).length ? `<div class="pd-tags">${P.tags(t)}</div>` : ""}</td>`;
+    if (c.key === "sujet") return `<td class="pd-sujet"><b>${esc(t.sujet || "Sans sujet")}</b>${(t.tags || []).length ? `<div class="pd-tags">${P.tags(t)}</div>` : ""}${avancement(t) ? `<div class="pd-date">Étapes : ${avancement(t).n} sur ${avancement(t).sur}</div>` : ""}</td>`;
     if (c.key === "echeance") return `<td>${t.echeance ? (arch ? "" : P.rel(t.echeance)) + `<div class="pd-date">${esc(frDate(t.echeance))}</div>` : `<span class="pd-muted">Sans date</span>`}</td>`;
     if (c.type === "statut") return `<td>${P.statut(t)}</td>`;
     if (c.type === "score") return `<td>${P.etoiles(t.score)}</td>`;
@@ -1540,7 +1767,7 @@ function buildPrintSynth(area, opts) {
 
 /* ── Calendrier du mois (A4 paysage) ── */
 function buildPrintCalendrier(opts) {
-  const o = { filtres:true, archives:false, sansDate:true, ...(opts || {}) };
+  const o = { filtres:true, archives:false, sansDate:true, jalons:true, ...(opts || {}) };
   const area = $("#print-area");
   const today = todayISO();
   const mois = o.mois || calMois || today.slice(0, 7);
@@ -1555,11 +1782,13 @@ function buildPrintCalendrier(opts) {
   const ajout = (iso, it) => (parJour[iso] = parJour[iso] || []).push(it);
   liste.filter(t => t.echeance).forEach(t => ajout(t.echeance, { t, arch:false }));
   if (o.archives) (o.filtres ? archivesFiltrees() : archived()).forEach(t => ajout(String(t.archivedAt).slice(0, 10), { t, arch:true }));
-  const rang = it => it.arch ? 9 : STATUT_ORDER.indexOf(it.t.statut || "en-cours");
+  if (o.jalons) liste.forEach(t => jalonsDe(t).forEach(j => ajout(j.date, { t, j })));
+  const rang = it => it.j ? -1 : it.arch ? 9 : STATUT_ORDER.indexOf(it.t.statut || "en-cours");
   Object.values(parJour).forEach(l => l.sort((a, b) => rang(a) - rang(b)));
   const duMois = Object.keys(parJour).filter(k => k.slice(0, 7) === mois);
-  const nb = duMois.reduce((n, k) => n + parJour[k].filter(i => !i.arch).length, 0);
-  const nbLate = duMois.reduce((n, k) => n + parJour[k].filter(i => !i.arch && k < today).length, 0);
+  const nb = duMois.reduce((n, k) => n + parJour[k].filter(i => !i.arch && !i.j).length, 0);
+  const nbJal = duMois.reduce((n, k) => n + parJour[k].filter(i => i.j).length, 0);
+  const nbLate = duMois.reduce((n, k) => n + parJour[k].filter(i => !i.arch && !i.j && k < today).length, 0);
   const sansDate = liste.filter(t => !t.echeance);
 
   const H = semaines > 5 ? 70 : 84;
@@ -1572,7 +1801,9 @@ function buildPrintCalendrier(opts) {
       const cls = [iso.slice(0, 7) !== mois ? "is-other" : "", i > 4 ? "is-we" : "", iso === today ? "is-today" : ""].filter(Boolean).join(" ");
       const MAX = 5;
       corps += `<td class="${cls}" style="height:${H}px"><span class="pd-dnum">${dateDe(iso).getDate()}</span>${
-        items.slice(0, MAX).map(it => `<div class="pd-ev${it.arch ? " is-arch" : ""}${!it.arch && iso < today ? " is-late" : ""}" style="--c:${it.arch ? PCOUL.archivee : PCOUL[it.t.statut || "en-cours"]}">${esc(it.t.sujet || "Sans sujet")}</div>`).join("")}${
+        items.slice(0, MAX).map(it => it.j
+          ? `<div class="pd-ev is-jalon${it.j.fait ? " is-fait" : ""}"><i></i>${esc(it.j.titre)} · ${esc(it.t.sujet || "Sans sujet")}</div>`
+          : `<div class="pd-ev${it.arch ? " is-arch" : ""}${!it.arch && iso < today ? " is-late" : ""}" style="--c:${it.arch ? PCOUL.archivee : PCOUL[it.t.statut || "en-cours"]}">${esc(it.t.sujet || "Sans sujet")}</div>`).join("")}${
         items.length > MAX ? `<div class="pd-more">+ ${items.length - MAX} autre${items.length - MAX > 1 ? "s" : ""}</div>` : ""}</td>`;
     }
     corps += "</tr>";
@@ -1581,14 +1812,14 @@ function buildPrintCalendrier(opts) {
   const titre = MOIS[m - 1].replace(/^./, c => c.toUpperCase()) + " " + y;
 
   area.innerHTML = `<div class="pd">` +
-    P.head("Calendrier — " + titre, P.s(nb, "échéance") + " ce mois-ci" + (nbLate ? ` · <b class="pd-late">${nbLate} en retard</b>` : "") +
+    P.head("Calendrier — " + titre, P.s(nb, "échéance") + (nbJal ? " et " + P.s(nbJal, "jalon") : "") + " ce mois-ci" + (nbLate ? ` · <b class="pd-late">${nbLate} en retard</b>` : "") +
       (f.length ? " · filtres : " + esc(f.join(", ")) : "")) +
     `<table class="pd-cal"><thead><tr>${JOURS.map((j, i) => `<th class="${i > 4 ? "is-we" : ""}">${esc(j.replace(".", ""))}</th>`).join("")}</tr></thead><tbody>${corps}</tbody></table>` +
     `<div class="pd-cal-foot">` +
       (o.sansDate && sansDate.length ? `<section class="pd-nodate"><h3>Sans échéance<em>${sansDate.length}</em></h3><ul>${
         sansDate.map(t => `<li><i style="background:${PCOUL[t.statut || "en-cours"]}"></i>${esc(t.sujet || "Sans sujet")}${t.collaboration ? ` <span>· ${esc(t.collaboration)}</span>` : ""}</li>`).join("")}</ul></section>` : `<div style="flex:1"></div>`) +
-      `<div class="pd-leg">${STATUT_ORDER.map(k => `<span><i style="background:${PCOUL[k]}"></i>${esc(STATUTS[k].label)}</span>`).join("")}${
-        o.archives ? `<span><i style="background:${PCOUL.archivee}"></i>Archivée</span>` : ""}<span><i class="is-late"></i>En retard</span></div>` +
+      `<div class="pd-leg pf-leg">${STATUT_ORDER.map(k => `<span><i style="background:${PCOUL[k]}"></i>${esc(STATUTS[k].label)}</span>`).join("")}${
+        o.archives ? `<span><i style="background:${PCOUL.archivee}"></i>Archivée</span>` : ""}<span><i class="is-late"></i>En retard</span>${nbJal ? `<span><i class="pf-k-jal"></i>Jalon</span><span><i class="pf-k-jal is-fait"></i>Jalon atteint</span>` : ""}</div>` +
     `</div>` + P.foot("Calendrier · " + titre) + `</div>`;
   fitToPage(area);
 }
@@ -1694,8 +1925,10 @@ function buildPrintFrise(opts) {
       const fonce = !b.arch && (t.statut === "bloquee" || t.statut === "deleguee");
       const l = x(b.deb), fin = x(b.fin) + PX;
       const coupeG = b.deb < min, coupeD = b.fin > max;
-      const sous = [t.collaboration, b.arch ? "clôturée le " + court(b.fin) : b.ech ? "échéance " + frDate(b.ech) : "sans échéance"].filter(Boolean).join(" · ");
+      const sous = [t.collaboration, b.arch ? "clôturée le " + court(b.fin) : b.ech ? "échéance " + frDate(b.ech) : "sans échéance", avancement(t) ? `étapes ${avancement(t).n}/${avancement(t).sur}` : ""].filter(Boolean).join(" · ");
       let piste = `<span class="pf-bar${b.sansDate ? " is-sansdate" : ""}${coupeG ? " is-cut-l" : ""}${coupeD ? " is-cut-r" : ""}" style="left:${px(l)};width:${px(Math.max(PX, fin - l, 3))};--c:${c}"></span>`;
+      const av = avancement(t), lb = Math.min(fin, W) - Math.max(l, 0);
+      if (av && lb > 20) piste += `<span class="pf-prog" style="left:${px(Math.max(l, 0) + 2)};width:${px(lb - 4)};--p:${Math.round(av.n / av.sur * 100)}%"></span>`;
       if (b.retard) piste += `<span class="pf-retard" style="left:${px(fin)};width:${px(Math.max(2, (tx != null ? tx + PX / 2 : W) - fin))}"></span>`;
       if (b.ech && b.ech <= max) piste += `<span class="pf-ech${b.retard ? " is-late" : ""}" style="left:${px(x(b.ech) + PX / 2)}"></span>`;
       const fx = b.retard && tx != null ? tx + PX / 2 : fin;
@@ -1784,6 +2017,8 @@ function buildPrintFiche(t, opts) {
     </div>`;
   html += sec(labelOf("objectif"), para(t.objectif));
   html += sec(labelOf("action"), para(t.action));
+  const av = avancement(t);
+  if (av) html += sec(`Étapes · ${av.n} sur ${av.sur}`, `<div class="pd-etapes">${t.etapes.map(e => `<p><span class="pd-box${e.fait ? " is-done" : ""}"></span>${esc(e.titre)}</p>`).join("")}</div>`);
   html += sec(labelOf("commentaire"), para(t.commentaire));
   const jal = jalonsDe(t);
   html += sec("Jalons", jal.map(j => `<p class="pd-jl"><b>${esc(frDate(j.date))}</b> ${esc(j.titre)}${j.fait ? " · atteint" : ""}</p>`).join(""));
@@ -1846,10 +2081,33 @@ function checkReminders() {
     const d = daysUntil(t.echeance);
     return d !== null && d <= lead && t.notifiedFor !== today;
   });
-  if (!due.length) return;
+  /* Jalons à venir dans le même délai ; une fois la date passée, ils ne sont plus rappelés. */
+  const jal = actives().flatMap(t => jalonsDe(t).map(j => ({ t, j }))).filter(({ j }) => {
+    const d = daysUntil(j.date);
+    return !j.fait && d >= 0 && d <= lead && j.notifiedFor !== today;
+  }).sort((a, b) => a.j.date.localeCompare(b.j.date));
+  if (!due.length && !jal.length) return;
 
   due.forEach(t => { t.notifiedFor = today; });
+  jal.forEach(({ j }) => { j.notifiedFor = today; });
   save();
+
+  const systeme = (titre, body, tag) => {
+    if (!("Notification" in window) || Notification.permission !== "granted" || data.sync.pushEndpoint) return;
+    try { new Notification(titre, { body, icon:"icon-192.png", tag }); } catch (e) { /* iOS hors PWA */ }
+  };
+  if (jal.length) {
+    const { t, j } = jal[0];
+    const dj = daysUntil(j.date);
+    const quand = dj === 0 ? "aujourd'hui" : dj === 1 ? "demain" : `dans ${dj} j`;
+    const msg = `Jalon « ${j.titre} » ${quand} (${t.sujet || "Sans sujet"})` + (jal.length > 1 ? `, et ${jal.length - 1} autre${jal.length > 2 ? "s" : ""} à suivre.` : ".");
+    toast(msg, "warn", "Voir", () => {
+      if (jal.length === 1) { openSheet(t.id); return; }
+      calJour = j.date; calMois = j.date.slice(0, 7); setView("taches"); setVue("calendrier");
+    });
+    systeme("TAF — jalon", msg, "taf-jalon");
+  }
+  if (!due.length) return;
 
   const first = due[0];
   const d = daysUntil(first.echeance);
@@ -1860,11 +2118,7 @@ function checkReminders() {
 
   toast(msg, "warn", "Voir", () => { setView("taches"); $("#filtre-echeance").value = "7"; filters.ech = "7"; renderView(); refreshCounters(); });
 
-  if ("Notification" in window && Notification.permission === "granted" && !data.sync.pushEndpoint) {
-    try {
-      new Notification("TAF — rappel d'échéance", { body: msg, icon:"icon-192.png", tag:"taf-rappel" });
-    } catch (e) { /* iOS hors PWA */ }
-  }
+  systeme("TAF — rappel d'échéance", msg, "taf-rappel");
 }
 
 /* ============================================================
@@ -1912,6 +2166,7 @@ function openCfg() {
   $("#cfg-reminders").checked = data.settings.reminders;
   $("#cfg-lead").value = String(data.settings.lead);
   $("#cfg-sound").checked = data.settings.sound;
+  $("#cfg-rex").checked = data.settings.rexRapide !== false;
   $("#cfg-dense").checked = data.settings.dense;
   $("#cfg-theme").value = data.settings.theme || "auto";
   updateNotifState();
@@ -2464,49 +2719,78 @@ function refreshTagSelects() {
 const SHARE_KEY = "taf-share-token";
 
 function openSharePanel() {
-  const existing = data.sync.shareToken;
   const pnl = $("#share-panel");
   if (!pnl) return;
+  const existing = data.sync.shareToken;
   pnl.innerHTML = "";
+  if (!data.sync.enabled) {
+    pnl.appendChild(el("p", { class:"cfg-note" }, "Activez d'abord la synchronisation : le lien montre les tâches rangées sur votre espace."));
+    return;
+  }
+
+  /* La révocation passe par le serveur : tant qu'il n'a pas répondu, rien n'est annoncé. */
+  const boutonRevoquer = libelle => {
+    const rm = el("button", { type:"button", class:"danger-btn" }, libelle);
+    rm.addEventListener("click", async () => {
+      rm.disabled = true;
+      try {
+        const r = await fetch(API + "/share/revoke", { method:"POST", headers:{ "Content-Type":"application/json" },
+          body: JSON.stringify({ space:data.sync.space }) });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok || !d.ok) throw new Error(d.error || ("HTTP " + r.status));
+        data.sync.shareToken = null; save(); openSharePanel();
+        toast(d.revoques ? "Liens révoqués : les adresses déjà envoyées ne fonctionnent plus." : "Aucun lien n'était actif.", "ok");
+      } catch (e) {
+        rm.disabled = false;
+        toast("Révocation impossible, le lien reste actif : " + (e.message || e), "warn");
+      }
+    });
+    return rm;
+  };
+
   if (existing) {
     const url = location.origin + "/?share=" + existing;
     pnl.appendChild(el("p", { class:"cfg-note" },
       "Partagez ce lien en lecture seule. Tous ceux qui l'ont peuvent voir vos tâches en cours, sans pouvoir les modifier."));
     const row = el("div", { class:"sound-pick" });
-    const inp = el("input", { type:"text", value:url, readonly:"true" });
-    const cp = el("button", { class:"ghost-btn" }, "Copier");
+    const inp = el("input", { type:"text", value:url, readonly:"true", "aria-label":"Lien de partage" });
+    const cp = el("button", { type:"button", class:"ghost-btn" }, "Copier");
     cp.addEventListener("click", () => {
       navigator.clipboard.writeText(url).catch(() => {});
       cp.textContent = "Copié"; setTimeout(() => cp.textContent = "Copier", 1400);
     });
-    row.append(inp, cp); pnl.appendChild(row);
-    const rm = el("button", { class:"danger-btn", style:"margin-top:10px" }, "Révoquer le lien");
-    rm.addEventListener("click", () => {
-      data.sync.shareToken = null; save(); queueSync(); openSharePanel();
-      toast("Lien révoqué. L'ancienne URL ne fonctionne plus.", "ok");
-    });
-    pnl.appendChild(rm);
+    row.append(inp, cp);
+    const act = el("div", { class:"cfg-actions", style:"margin-top:10px" });
+    act.appendChild(boutonRevoquer("Révoquer le lien"));
+    pnl.append(row, act, el("p", { class:"cfg-note" }, "La révocation coupe tous les liens de votre espace, y compris ceux créés sur un autre appareil."));
+    /* Révoqué depuis un autre appareil ? On ne montre pas un lien mort. */
+    fetch(API + "/share/" + existing).then(r => {
+      if (r.status === 404 && data.sync.shareToken === existing) { data.sync.shareToken = null; save(); openSharePanel(); }
+    }).catch(() => {});
   } else {
     pnl.appendChild(el("p", { class:"cfg-note" },
       "Créez un lien public en lecture seule pour permettre à un collègue de suivre vos tâches sans accéder aux réglages."));
-    const btn = el("button", { class:"primary-btn" }, "Créer un lien de partage");
+    const act = el("div", { class:"cfg-actions" });
+    const btn = el("button", { type:"button", class:"primary-btn" }, "Créer un lien de partage");
     btn.addEventListener("click", async () => {
+      btn.disabled = true;
       const token = uid() + uid();
-      data.sync.shareToken = token;
-      save(); queueSync();
-      if (data.sync.enabled) {
-        try {
-          await fetch("/api/sync", {
-            method:"POST", headers:{ "Content-Type":"application/json" },
-            body: JSON.stringify({ space:data.sync.space, tasks:data.tasks,
-              meta:{ columns:data.columns, settings:{}, updatedAt:data.metaUpdatedAt },
-              shareToken:token })
-          });
-        } catch(e) { /* hors ligne */ }
+      try {
+        const r = await fetch(API + "/sync", {
+          method:"POST", headers:{ "Content-Type":"application/json" },
+          body: JSON.stringify({ space:data.sync.space, tasks:data.tasks,
+            meta:{ columns:data.columns, settings:settingsForSync(), updatedAt:data.metaUpdatedAt },
+            shareToken:token })
+        });
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        data.sync.shareToken = token; save(); openSharePanel();
+      } catch (e) {
+        btn.disabled = false;
+        toast("Lien non créé : " + (navigator.onLine ? (e.message || e) : "vous êtes hors ligne") + ".", "warn");
       }
-      openSharePanel();
     });
-    pnl.appendChild(btn);
+    act.append(btn, boutonRevoquer("Couper les anciens liens"));
+    pnl.append(act, el("p", { class:"cfg-note" }, "Avant janvier 2027, un lien révoqué restait en fait actif. « Couper les anciens liens » les désactive tous."));
   }
 }
 
@@ -2967,7 +3251,7 @@ const EXPORT_DOCS = [
 const exp = {
   doc:"liste", fmt:"pdf", tache:null,
   liste:{ filtres:true, grouper:true, notes:true, blancs:true, unePage:true },
-  cal:{ mois:null, filtres:true, archives:false, sansDate:true },
+  cal:{ mois:null, filtres:true, jalons:true, archives:false, sansDate:true },
   frise:{ periode:"auto", filtres:true, grouper:true, jalons:true, charge:true, archives:false },
   bord:{ prochaines:true, points:false },
   synth:{ contexte:true, journal:true, vides:true, captures:true, unePage:true },
@@ -3098,6 +3382,7 @@ function renderExport() {
     choix("Mois", moisOpts, o.mois, v => { o.mois = v; });
     titre("Contenu");
     chk("filtres", "Appliquer les filtres actifs", f.length ? f.join(", ") : "Aucun filtre en cours");
+    chk("jalons", "Afficher les jalons", "Un losange et l'intitulé, au jour prévu");
     chk("sansDate", "Lister les tâches sans échéance", "Sous le calendrier, pour les planifier à la main");
     chk("archives", "Inclure les tâches archivées", "Au jour de leur clôture, barrées");
   } else if (cur.k === "frise") {
@@ -3209,6 +3494,7 @@ function apercuDoc(k) {
     const src = exp.cal.filtres ? filteredActives() : actives();
     const parJour = {};
     src.filter(t => t.echeance).forEach(t => (parJour[t.echeance] = parJour[t.echeance] || []).push(PCOUL[t.statut || "en-cours"]));
+    if (exp.cal.jalons) src.forEach(t => jalonsDe(t).forEach(j => (parJour[j.date] = parJour[j.date] || []).unshift(j.fait ? "#50BE87" : "#000000")));
     if (exp.cal.archives) archived().forEach(t => (parJour[String(t.archivedAt).slice(0, 10)] = parJour[String(t.archivedAt).slice(0, 10)] || []).push(PCOUL.archivee));
     let g = `<div class="pv-cal">`;
     for (let i = 0; i < sem * 7; i++) {
@@ -3359,7 +3645,7 @@ function deplacerJalon(id, jid, iso) {
     /* On relit le jalon : une synchro a pu remplacer l'objet entre-temps. */
     const c = (t.jalons || []).find(x => x.id === jid);
     if (!c) return;
-    c.date = v; touch(t); save(); queueSync(); renderView();
+    c.date = v; c.notifiedFor = undefined; touch(t); save(); queueSync(); renderView();
   };
   poser(iso);
   toast(`Jalon « ${j.titre} » : ${frDate(iso)}.`, "ok", "Annuler", () => poser(avant));
@@ -3450,11 +3736,16 @@ function renderCalendrier() {
   const ajout = (iso, item) => (parJour[iso] = parJour[iso] || []).push(item);
   actives.filter(t => t.echeance).forEach(t => ajout(t.echeance, { t, arch:false }));
   if (data.settings.calArchives) archivesFiltrees().forEach(t => ajout(String(t.archivedAt).slice(0, 10), { t, arch:true }));
-  const rang = it => it.arch ? 9 : STATUT_ORDER.indexOf(it.t.statut || "en-cours");
+  actives.forEach(t => jalonsDe(t).forEach(j => ajout(j.date, { t, j })));
+  const rang = it => it.j ? -1 : it.arch ? 9 : STATUT_ORDER.indexOf(it.t.statut || "en-cours");
   Object.values(parJour).forEach(l => l.sort((a, b) => rang(a) - rang(b) || String(a.t.sujet).localeCompare(String(b.t.sujet), "fr")));
   const sansDate = actives.filter(t => !t.echeance);
-  const dansLeMois = Object.keys(parJour).filter(k => k.slice(0, 7) === calMois)
-    .reduce((n, k) => n + parJour[k].filter(i => !i.arch).length, 0);
+  const compter = f => Object.keys(parJour).filter(k => k.slice(0, 7) === calMois).reduce((n, k) => n + parJour[k].filter(f).length, 0);
+  const dansLeMois = compter(i => !i.arch && !i.j), jalMois = compter(i => i.j);
+  const decompte = l => {
+    const nj = l.filter(i => i.j).length, nt = l.length - nj;
+    return [nt ? nt + " tâche" + (nt > 1 ? "s" : "") : "", nj ? nj + " jalon" + (nj > 1 ? "s" : "") : ""].filter(Boolean).join(" · ");
+  };
 
   box.innerHTML = "";
 
@@ -3464,7 +3755,8 @@ function renderCalendrier() {
   const next = el("button", { type:"button", class:"ibtn", "data-cal":"next", "aria-label":"Mois suivant", title:"Mois suivant" }, "›");
   const titre = el("h2", { class:"cal-titre", "aria-live":"polite" }, MOIS[m - 1].replace(/^./, c => c.toUpperCase()) + " " + y);
   const auj = el("button", { type:"button", class:"ghost-btn cal-auj", "data-cal":"today" }, "Aujourd'hui");
-  const nb = el("span", { class:"cal-nb" }, dansLeMois + (dansLeMois > 1 ? " échéances ce mois-ci" : " échéance ce mois-ci"));
+  const nb = el("span", { class:"cal-nb" }, dansLeMois + (dansLeMois > 1 ? " échéances" : " échéance") +
+    (jalMois ? " et " + jalMois + (jalMois > 1 ? " jalons" : " jalon") : "") + " ce mois-ci");
   const arch = el("label", { class:"opt cal-opt" });
   const ck = el("input", { type:"checkbox", "data-cal":"arch" });
   ck.checked = !!data.settings.calArchives;
@@ -3490,7 +3782,7 @@ function renderCalendrier() {
         role:"gridcell", "data-day":iso, "aria-selected": String(iso === calJour)
       });
       const num = el("button", { type:"button", class:"cal-num", "data-sel":iso,
-        "aria-label":dateLongue(iso) + (items.length ? " · " + items.length + " tâche" + (items.length > 1 ? "s" : "") : ""),
+        "aria-label":dateLongue(iso) + (items.length ? " · " + decompte(items) : ""),
         title:"Double-clic : nouvelle tâche pour ce jour" }, String(dateDe(iso).getDate()));
       cell.appendChild(num);
       const MAX = 3;
@@ -3503,7 +3795,8 @@ function renderCalendrier() {
         const dots = el("span", { class:"cal-dots", "aria-hidden":"true" });
         items.slice(0, 4).forEach(it => {
           const d = el("i");
-          d.style.background = it.arch ? "var(--o-green)" : STATUTS[it.t.statut || "en-cours"].color;
+          if (it.j) d.className = "is-jalon" + (it.j.fait ? " is-fait" : "");
+          else d.style.background = it.arch ? "var(--o-green)" : STATUTS[it.t.statut || "en-cours"].color;
           dots.appendChild(d);
         });
         cell.appendChild(dots);
@@ -3522,11 +3815,11 @@ function renderCalendrier() {
   const hjt = el("div");
   const itemsJour = parJour[calJour] || [];
   hjt.append(el("h3", { class:"ptitle", id:"cal-jour-t" }, dateLongue(calJour).replace(/^./, c => c.toUpperCase())),
-             el("p", { class:"psub" }, itemsJour.length ? itemsJour.length + " tâche" + (itemsJour.length > 1 ? "s" : "") : "Aucune tâche ce jour-là"));
+             el("p", { class:"psub" }, itemsJour.length ? decompte(itemsJour) : "Aucune tâche ce jour-là"));
   hj.append(hjt, el("button", { type:"button", class:"ghost-btn", "data-cal":"new" }, "+ Tâche pour ce jour"));
   jour.appendChild(hj);
   const ul = el("ul", { class:"cal-list" });
-  itemsJour.forEach(it => ul.appendChild(ligneCalendrier(it.t, it.arch, today)));
+  itemsJour.forEach(it => ul.appendChild(it.j ? ligneJalon(it.t, it.j, today) : ligneCalendrier(it.t, it.arch, today)));
   jour.appendChild(ul);
   bas.appendChild(jour);
 
@@ -3543,7 +3836,29 @@ function renderCalendrier() {
   box.appendChild(bas);
 }
 
+/* Jalon dans le calendrier : un losange, l'intitulé, et la tâche concernée */
+const losange = j => el("span", { class:"cal-los" + (j.fait ? " is-fait" : ""), "aria-hidden":"true" });
+const etatJalon = (j, today) => j.fait ? "atteint" : j.date < today ? "date passée" : "";
+function puceJalon(t, j, today) {
+  const etat = etatJalon(j, today);
+  const b = el("button", { type:"button", class:"cal-chip is-jalon", "data-open":t.id, "data-jalon":j.id, draggable:"true",
+    title:`Jalon « ${j.titre} » · ${t.sujet || "Sans sujet"}` + (etat ? " · " + etat : "") });
+  b.append(losange(j), el("span", { class:"cal-chip-t" }, j.titre), el("span", { class:"sr-only" }, " (jalon de " + (t.sujet || "Sans sujet") + ")"));
+  return b;
+}
+function ligneJalon(t, j, today) {
+  const li = el("li");
+  const b = el("button", { type:"button", class:"cal-line", "data-open":t.id });
+  const txt = el("span", { class:"cal-line-t" });
+  txt.append(el("span", { class:"cal-line-s" }, j.titre),
+             el("span", { class:"cal-line-c" }, ["Jalon de « " + (t.sujet || "Sans sujet") + " »", etatJalon(j, today)].filter(Boolean).join(" · ")));
+  b.append(losange(j), txt);
+  li.appendChild(b);
+  return li;
+}
+
 function puceCalendrier(it, today) {
+  if (it.j) return puceJalon(it.t, it.j, today);
   const t = it.t;
   const st = t.statut || "en-cours";
   const late = !it.arch && t.echeance < today;
@@ -3568,6 +3883,8 @@ function ligneCalendrier(t, arch, today, glissable) {
              el("span", { class:"cal-line-c" }, [t.collaboration, arch ? "archivée" : STATUTS[t.statut || "en-cours"].label].filter(Boolean).join(" · ")));
   b.append(sq, txt);
   if (!arch && t.echeance && t.echeance < today) b.appendChild(el("span", { class:"rel rel-late" }, ecartJours(t.echeance, today) + " j de retard"));
+  const etp = pastilleEtapes(t);
+  if (etp) b.appendChild(etp);
   if (PJ() && aDesPJ(t)) b.appendChild(PJ().piecesJointes.indicateurs(t));
   li.appendChild(b);
   return li;
@@ -3622,7 +3939,7 @@ function wireCalendrier() {
   box.addEventListener("dragstart", e => {
     const o = e.target.closest("[data-open]");
     if (!o || o.getAttribute("draggable") !== "true") return;
-    e.dataTransfer.setData("text/plain", o.dataset.open);
+    e.dataTransfer.setData("text/plain", o.dataset.jalon ? "jalon:" + o.dataset.open + ":" + o.dataset.jalon : o.dataset.open);
     e.dataTransfer.effectAllowed = "move";
     o.classList.add("is-dragging");
   });
@@ -3644,7 +3961,8 @@ function wireCalendrier() {
     e.preventDefault();
     d.classList.remove("is-over");
     const id = e.dataTransfer.getData("text/plain");
-    if (id) deplacerEcheance(id, d.dataset.day);
+    if (id.startsWith("jalon:")) { const p = id.split(":"); deplacerJalon(p[1], p[2], d.dataset.day); }
+    else if (id) deplacerEcheance(id, d.dataset.day);
   });
 }
 
@@ -3807,11 +4125,13 @@ function renderFrise() {
       const lab = el("button", { type:"button", class:"fr-label fr-name", "data-open":t.id, title:"Ouvrir la fiche" });
       lab.append(el("span", { class:"fr-s" }, t.sujet || "Sans sujet"),
                  el("span", { class:"fr-c" }, [t.collaboration, b.arch ? "close le " + frDate(b.fin) : b.ech ? "échéance " + frDate(b.ech) : "sans échéance"].filter(Boolean).join(" · ")));
+      const av = avancement(t);
       const track = el("div", { class:"fr-track" });
 
       const dureeTxt = ecartJours(b.deb, b.fin) + 1;
       const tip = `${t.sujet || "Sans sujet"} · du ${frDate(b.deb)} au ${frDate(b.fin)} (${dureeTxt} j)` +
-                  (b.retard ? ` · ${ecartJours(b.ech, today)} j de retard` : "") + (b.sansDate ? " · sans échéance" : "");
+                  (b.retard ? ` · ${ecartJours(b.ech, today)} j de retard` : "") + (b.sansDate ? " · sans échéance" : "") +
+                  (av ? ` · étapes : ${av.n} sur ${av.sur}` : "");
       const mobile = !b.arch;   // décaler (si la tâche a une échéance) ou changer de statut
       const geste = b.ech ? "glisser pour décaler la tâche ou changer son statut" : "glisser vers un autre groupe pour changer le statut";
       const bx = el("button", { type:"button", class:"fr-bar" + (b.arch ? " is-arch" : "") + (b.sansDate ? " is-sansdate" : "") + (mobile ? " is-movable" : ""),
@@ -3821,6 +4141,11 @@ function renderFrise() {
       bx.style.left = x(b.deb) + "px";
       bx.style.width = Math.max(PX, x(b.fin) + PX - x(b.deb)) + "px";
       bx.style.setProperty("--bar", b.arch ? "var(--o-green)" : g.color);
+      if (av && parseFloat(bx.style.width) >= 24) {
+        const pr = el("span", { class:"fr-prog", "aria-hidden":"true" });
+        pr.style.setProperty("--p", Math.round(av.n / av.sur * 100) + "%");
+        bx.appendChild(pr);
+      }
       track.appendChild(bx);
       if (b.retard) {
         const r = el("span", { class:"fr-retard", "aria-hidden":"true" });
@@ -4291,6 +4616,7 @@ function wire() {
     data.settings.lead = Number(e.target.value); touchMeta(); save(); queueSync();
   });
   $("#cfg-sound").addEventListener("change", e => { data.settings.sound = e.target.checked; save(); if (e.target.checked) ding(); });
+  $("#cfg-rex").addEventListener("change", e => { data.settings.rexRapide = e.target.checked; save(); });
   $("#cfg-dense").addEventListener("change", e => {
     data.settings.dense = e.target.checked; save();
     document.body.classList.toggle("is-dense", data.settings.dense);

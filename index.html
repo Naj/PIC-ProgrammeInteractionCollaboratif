@@ -60,7 +60,7 @@
     <div class="toolbar">
       <label class="search">
         <svg class="svg-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" style="color:var(--text-2)"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>
-        <input type="search" id="q" placeholder="Rechercher un sujet, une action, une personne…" aria-label="Rechercher">
+        <input type="search" id="q" placeholder="Rechercher partout : sujet, personne, tag, journal…" aria-label="Rechercher">
         <kbd>/</kbd>
       </label>
       <button class="primary-btn" id="btn-new"><svg class="svg-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>Nouvelle tâche</button>
@@ -132,7 +132,7 @@
     <div class="filters">
       <label class="search">
         <svg class="svg-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" style="color:var(--text-2)"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>
-        <input type="search" id="q-arch" placeholder="Rechercher dans les REX…" aria-label="Rechercher dans les archives">
+        <input type="search" id="q-arch" placeholder="Rechercher dans toutes les archives…" aria-label="Rechercher dans les archives">
       </label>
       <div class="seg-group" role="group" aria-label="Filtrer les REX" id="seg-rex"></div>
       <select class="fsel" id="f-collab-arch" aria-label="Filtrer par collaboration"><option value="">Collaboration</option></select>
@@ -248,7 +248,7 @@
         <h3>Rappels</h3>
         <label class="switch-row">
           <input type="checkbox" id="cfg-reminders">
-          <span>Me prévenir avant l'échéance</span>
+          <span>Me prévenir avant une échéance ou un jalon</span>
         </label>
         <label class="field-row">
           <span>Délai d'alerte</span>
@@ -272,6 +272,7 @@
       <section class="cfg-block">
         <h3>Confort</h3>
         <label class="switch-row"><input type="checkbox" id="cfg-sound"><span>Son de validation à l'archivage</span></label>
+        <label class="switch-row"><input type="checkbox" id="cfg-rex"><span>Proposer d'écrire le REX quand je coche une tâche</span></label>
         <label class="field-row"><span>Apparence</span>
           <select id="cfg-theme">
             <option value="auto">Comme le système</option>
