@@ -248,7 +248,7 @@ async function getShare(token, env) {
 
   const tasks = (rows.results || [])
     .map(r => safeParse(r.payload))
-    .filter(t => t && t.kind !== "note")
+    .filter(t => t && !t.kind)          // ni notes, ni modèles
     .map(t => ({                       // on ne renvoie que le strict nécessaire
       id:t.id, date:t.date, sujet:t.sujet, collaboration:t.collaboration,
       objectif:t.objectif, echeance:t.echeance, action:t.action,

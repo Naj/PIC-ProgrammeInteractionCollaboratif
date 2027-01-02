@@ -360,7 +360,10 @@ function save() {
 const cols     = () => data.columns;
 const visCols  = () => data.columns.filter(c => c.visible);
 const labelOf  = k => (data.columns.find(c => c.key === k) || {}).label || k;
-const live     = () => data.tasks.filter(t => !t.deleted && t.kind !== "note");
+/* kind : absent pour une tâche, "note" pour une note en attente, "modele" pour un modèle */
+const live     = () => data.tasks.filter(t => !t.deleted && !t.kind);
+const modeles  = () => data.tasks.filter(t => !t.deleted && t.kind === "modele")
+  .sort((a, b) => String(a.sujet).localeCompare(String(b.sujet), "fr"));
 const notes    = () => data.tasks
   .filter(t => !t.deleted && t.kind === "note")
   .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
@@ -830,7 +833,7 @@ function nextCell(id, key) {
 /* ============================================================
    Créer / archiver / restaurer / supprimer
    ============================================================ */
-function newTask(preset) {
+function newTask(preset, modele) {
   /* Appelée aussi comme écouteur d'événement : on ignore alors l'événement reçu. */
   const extra = (preset && typeof preset === "object" && !(preset instanceof Event)) ? preset : {};
   const t = { id:uid(), date:todayISO(), sujet:"", collaboration:"", objectif:"",
@@ -839,10 +842,138 @@ function newTask(preset) {
               ...taskDefaults(), ...extra,
               createdAt:new Date().toISOString(), updatedAt:new Date().toISOString() };
   data.tasks.unshift(t);
+  modelePose = null;
+  if (modele && typeof modele === "string") poserModele(t, modele);
   save(); queueSync();
   if ((data.settings.vue || "liste") === "liste") { data.settings.sortKey = "date"; data.settings.sortDir = "desc"; }
   renderView();
   openSheet(t.id, { isNew:true });
+}
+
+/* ============================================================
+   Modèles de tâches
+   Rangés avec les tâches (kind:"modele") : la synchronisation et les sauvegardes les emportent.
+   Les dates sont gardées en nombre de jours depuis le début de la tâche.
+   ============================================================ */
+function contenuModele(t) {
+  const debut = debutTache(t), delai = t.echeance ? ecartJours(debut, t.echeance) : null;
+  return {
+    sujet:t.sujet || "", collaboration:t.collaboration || "", objectif:t.objectif || "", action:t.action || "",
+    commentaire:t.commentaire || "", statut:t.statut || "en-cours", tags:[...(t.tags || [])],
+    recurrence:t.recurrence ? t.recurrence.freq : "", delai:delai !== null && delai >= 0 ? delai : null,
+    etapes:(t.etapes || []).map(e => e.titre),
+    jalons:jalonsDe(t).map(j => ({ titre:j.titre, jours:Math.max(0, ecartJours(debut, j.date)) })),
+    liens:(t.liens || []).map(l => ({ ...l }))
+  };
+}
+function enregistrerModele(t) {
+  if (jalonEnAttente) jalonEnAttente();
+  if (etapeEnAttente) etapeEnAttente();
+  const nom = (t.sujet || "").trim();
+  if (!nom) { toast("Donnez d'abord un sujet à la tâche.", "warn"); return; }
+  const now = new Date().toISOString(), m = modeles().find(x => cleNom(x.sujet) === cleNom(nom));
+  const avant = m ? m.modele : null;
+  const cible = m || { id:"m" + uid(), kind:"modele", sujet:nom, createdAt:now };
+  cible.modele = contenuModele(t); touch(cible);
+  if (!m) data.tasks.unshift(cible);
+  save(); queueSync();
+  toast(`Modèle « ${cible.sujet} » ${m ? "mis à jour" : "enregistré"}.`, "ok", "Annuler", () => {
+    if (avant) cible.modele = avant;
+    else { cible.deleted = true; cible.deletedAt = new Date().toISOString(); }
+    touch(cible); save(); queueSync();
+  });
+}
+function resumeModele(c) {
+  return [c.etapes.length ? P.s(c.etapes.length, "étape") : "", c.jalons.length ? P.s(c.jalons.length, "jalon") : "",
+    c.delai !== null ? (c.delai ? "échéance à " + P.s(c.delai, "jour") : "échéance le jour même") : ""].filter(Boolean).join(" · ");
+}
+/* Applique un modèle à la tâche en création. Ce qui a été saisi à la main n'est jamais remplacé. */
+let modelePose = null;           // { tache, id, valeurs } : dernier modèle appliqué
+function poserModele(t, id) {
+  const m = modeles().find(x => x.id === id), c = m && m.modele, debut = debutTache(t);
+  const valeurs = c ? {
+    sujet:c.sujet, collaboration:c.collaboration, objectif:c.objectif, action:c.action, commentaire:c.commentaire,
+    statut:c.statut, tags:[...c.tags], echeance:c.delai !== null ? ajoutJours(debut, c.delai) : "",
+    recurrence:c.recurrence ? { freq:c.recurrence, count:0 } : null,
+    etapes:c.etapes.map(titre => ({ id:uid(), titre, fait:false })),
+    jalons:c.jalons.map(j => ({ id:uid(), titre:j.titre, date:ajoutJours(debut, j.jours), fait:false })),
+    liens:copierLiens(c.liens)
+  } : { sujet:"", collaboration:"", objectif:"", action:"", commentaire:"", statut:"en-cours", tags:[], echeance:"", recurrence:null, etapes:[], jalons:[], liens:[] };
+  const ancien = modelePose && modelePose.tache === t.id ? modelePose.valeurs : {};
+  const vide = (k, v) => v == null || v === "" || (Array.isArray(v) && !v.length) || (k === "statut" && v === "en-cours");
+  Object.entries(valeurs).forEach(([k, v]) => { if (vide(k, t[k]) || JSON.stringify(t[k]) === ancien[k]) t[k] = v; });
+  modelePose = { tache:t.id, id:c ? id : "", valeurs:Object.fromEntries(Object.entries(valeurs).map(([k, v]) => [k, JSON.stringify(v)])) };
+  touch(t); save(); queueSync();
+}
+function choixModele(t) {
+  const l = modeles();
+  if (!l.length) return null;
+  const pose = modelePose && modelePose.tache === t.id ? modelePose.id : "";
+  const w = el("div", { class:"form-field" }), s = el("select", { id:"f-modele" });
+  s.appendChild(el("option", { value:"" }, "Aucun"));
+  l.forEach(m => s.appendChild(el("option", { value:m.id }, m.sujet)));
+  s.value = pose;
+  s.addEventListener("change", () => {
+    if (jalonEnAttente) jalonEnAttente();
+    if (etapeEnAttente) etapeEnAttente();
+    poserModele(t, s.value);
+    openSheet(t.id, { isNew:true });
+    $("#f-sujet").select();
+  });
+  w.append(el("label", { for:"f-modele" }, "Partir d'un modèle"), s);
+  const m = l.find(x => x.id === pose), info = m && resumeModele(m.modele);
+  if (info) w.appendChild(el("p", { class:"cfg-note" }, info));
+  return w;
+}
+function renderModeles() {
+  const box = $("#modeles"), l = modeles();
+  box.textContent = "";
+  if (!l.length) box.appendChild(el("p", { class:"cfg-note" }, "Aucun modèle. Ouvrez une tâche type, puis « Enregistrer comme modèle » en bas de sa fiche."));
+  l.forEach(m => {
+    const d = el("div", { class:"dbl" }), nom = el("input", { type:"text", class:"modele-nom", "aria-label":"Nom du modèle", maxlength:"160" });
+    nom.value = m.sujet;
+    nom.addEventListener("change", () => { const v = nom.value.trim(); if (v) { m.sujet = v; touch(m); save(); queueSync(); } else nom.value = m.sujet; });
+    const ut = el("button", { type:"button", class:"ghost-btn" }, "Utiliser"), rm = el("button", { type:"button", class:"link-btn" }, "Supprimer");
+    ut.addEventListener("click", () => { closeCfg(); setView("taches"); newTask(null, m.id); });
+    rm.addEventListener("click", () => {
+      const poser = v => { m.deleted = v; m.deletedAt = v ? new Date().toISOString() : undefined; touch(m); save(); queueSync(); renderModeles(); majEtatsCfg(); };
+      poser(true);
+      toast(`Modèle « ${m.sujet} » supprimé.`, "ok", "Annuler", () => poser(false));
+    });
+    const act = el("div", { class:"dbl-act" });
+    act.append(ut, rm);
+    d.appendChild(nom);
+    const info = resumeModele(m.modele);
+    if (info) d.appendChild(el("p", { class:"cfg-note" }, info));
+    d.appendChild(act); box.appendChild(d);
+  });
+}
+
+/* ============================================================
+   Découper une tâche : chaque étape restante devient une tâche liée
+   ============================================================ */
+const etapesRestantes = t => (t.etapes || []).filter(e => !e.fait);
+function decouperTache(id) {
+  const t = data.tasks.find(x => x.id === id), reste = t ? etapesRestantes(t) : [];
+  if (!t || t.archived || reste.length < 2) return;
+  const now = new Date().toISOString(), avant = { etapes:t.etapes, linkedTo:t.linkedTo, reports:t.reports };
+  const filles = reste.map(e => ({
+    id:uid(), date:todayISO(), sujet:e.titre + (t.sujet ? " · " + t.sujet : ""), collaboration:t.collaboration || "", objectif:t.objectif || "",
+    echeance:t.echeance || "", action:"", commentaire:"", rex:"", archived:false, deleted:false,
+    ...taskDefaults(), tags:[...(t.tags || [])], linkedTo:[t.id], createdAt:now, updatedAt:now
+  }));
+  data.tasks.unshift(...filles);
+  t.etapes = t.etapes.filter(e => e.fait);
+  t.linkedTo = [...(t.linkedTo || []), ...filles.map(f => f.id)];
+  t.reports = 0;
+  touch(t); save(); queueSync(); renderAll();
+  toast(`« ${t.sujet || "Tâche"} » découpée en ${filles.length} tâches liées.`, "ok", "Annuler", () => {
+    const ids = new Set(filles.map(f => f.id));
+    data.tasks.forEach(x => { if (ids.has(x.id)) { x.deleted = true; x.deletedAt = new Date().toISOString(); touch(x); } });
+    const c = data.tasks.find(x => x.id === id);
+    if (c) { c.etapes = avant.etapes; c.linkedTo = avant.linkedTo; c.reports = avant.reports; touch(c); }
+    save(); queueSync(); renderAll();
+  });
 }
 
 /* Duplication : tout est repris sauf l'historique propre à la tâche d'origine */
@@ -1151,6 +1282,8 @@ function openSheet(id, opts) {
   const suite = plus || body;
   ouvrirPlus = null;
   if (plus) {
+    const cm = choixModele(t);
+    if (cm) body.appendChild(cm);
     ["sujet", "collaboration", "echeance", "action"].forEach(k => { const c = col(k); if (c) body.appendChild(sheetField(t, c, !!demi[k])); });
     body.appendChild(sheetSimilaires(t));
     const bt = el("button", { type:"button", class:"plus-btn", "aria-controls":"sheet-plus" });
@@ -1310,7 +1443,12 @@ function sheetEtapes(t) {
     lab.textContent = "Étapes" + (a ? ` · ${a.n} sur ${a.sur}` : "");
     jauge.hidden = !a;
     jauge.style.setProperty("--p", a ? Math.round(a.n / a.sur * 100) + "%" : "0%");
+    const n = etapesRestantes(t).length;
+    dec.hidden = sheetIsNew || !!t.archived || n < 2;
+    dec.textContent = `Découper en ${n} tâches`;
   };
+  const dec = el("button", { type:"button", class:"link-btn etp-decouper", title:"Chaque étape restante devient une tâche liée à celle-ci" });
+  dec.addEventListener("click", () => { closeSheet(); decouperTache(t.id); });
   const rendre = () => {
     ul.innerHTML = "";
     (t.etapes || []).forEach(e => {
@@ -1345,7 +1483,7 @@ function sheetEtapes(t) {
   });
   etapeEnAttente = () => ajouter(nt.value);
   rendre();
-  wrap.append(lab, jauge, ul, nt);
+  wrap.append(lab, jauge, ul, nt, dec);
   return wrap;
 }
 
@@ -1736,7 +1874,16 @@ function renderBoard() {
     const li = el("li"), b = el("button", { type:"button", class:"next-row", title:"Ouvrir la fiche" });
     b.append(el("span", { class:"next-date" }, t.reports + " fois"), el("span", { class:"next-sujet" }, t.sujet || "Sans sujet"), el("span", { class:"next-collab" }, t.collaboration || ""));
     b.addEventListener("click", () => openSheet(t.id));
-    li.appendChild(b); le.appendChild(li);
+    const n = etapesRestantes(t).length;
+    const dc = el("button", { type:"button", class:"link-btn", title:n > 1 ? `${n} étapes restantes : une tâche liée pour chacune` : "Listez d'abord les étapes dans la fiche" }, "Découper");
+    dc.addEventListener("click", () => {
+      if (n > 1) { decouperTache(t.id); return; }
+      openSheet(t.id);
+      toast("Ajoutez au moins deux étapes, puis « Découper ».", "ok");
+      const nt = $("#e-titre");
+      if (nt) { nt.scrollIntoView({ block:"center" }); nt.focus(); }
+    });
+    li.append(b, dc); le.appendChild(li);
   });
   if (enl.length > 6) le.appendChild(el("li", { class:"cfg-note" }, `et ${enl.length - 6} de plus`));
 
@@ -2474,6 +2621,7 @@ function majEtatsCfg() {
     colonnes: `${visCols().length} sur ${cols().length}`,
     rappels: s.reminders ? "Activés" : "Coupés",
     synchro: data.sync.enabled ? "Activée" : "Sur cet appareil",
+    modeles: String(modeles().length || ""),
     partage: data.sync.shareToken ? "Lien actif" : "",
     doublons: n ? n + " à réunir" : "Aucun",
     donnees: P.s(live().length, "tâche")
@@ -2510,6 +2658,7 @@ function openCfg(section) {
   $("#cfg-matin").checked = data.settings.matin !== false;
   $("#cfg-bilan").checked = data.settings.bilanVendredi !== false;
   renderDoublons();
+  renderModeles();
   majEtatsCfg();
   updateNotifState();
   const bytes = new Blob([JSON.stringify(data)]).size;
@@ -2998,6 +3147,14 @@ function buildSheetExtra(t, body) {
     if ((e.ctrlKey||e.metaKey) && e.key==="Enter") { e.preventDefault(); cmBtn.click(); }
   });
   cmAdd.append(cmIn, cmBtn); cmWrap.append(cmAdd); body.appendChild(cmWrap);
+
+  // Modèle
+  const mdWrap = el("div", { class:"form-field" });
+  const mdBtn = el("button", { type:"button", class:"ghost-btn bt-modele", id:"sheet-modele" }, "Enregistrer comme modèle");
+  mdBtn.addEventListener("click", () => enregistrerModele(t));
+  mdWrap.append(el("span", { class:"lbl" }, "Modèle"), mdBtn,
+    el("p", { class:"cfg-note" }, "Garde le sujet, les étapes, les jalons et les délais pour les prochaines tâches du même type."));
+  body.appendChild(mdWrap);
 }
 
 function renderLinks(t, ul) {
@@ -3956,7 +4113,7 @@ function runExport() {
 
 /* Sauvegarde JSON au format habituel, avec les images si demandé */
 function exportSauvegarde(o) {
-  const garde = t => t.deleted || (t.kind === "note" ? o.actives : t.archived ? o.archives : o.actives);
+  const garde = t => t.deleted || (t.kind ? o.actives : t.archived ? o.archives : o.actives);
   const copie = { ...data, tasks: data.tasks.filter(garde) };
   const nom = `pic-majin-${todayISO()}.json`;
   if (!(o.images && PJ())) {
@@ -5044,6 +5201,28 @@ function rappelBilan() {
   const n = b.closes.length - b.rex;
   toast(`Bilan de la semaine : ${P.s(b.closes.length, "tâche terminée")}${n ? `, ${n} REX à écrire` : ""}.`, "ok", "Voir", () => { setView("taches"); setVue("jour"); });
 }
+/* Aide des raccourcis clavier */
+const RACCOURCIS = [
+  ["Partout", [["?", "Afficher cette aide"], ["/", "Rechercher"], ["N", "Nouvelle tâche, depuis l'onglet Tâches"], ["Ctrl + P", "Exporter et imprimer"], ["Échap", "Fermer la fenêtre ouverte"]]],
+  ["Liste", [["Entrée", "Ouvrir la fiche ou modifier la cellule"], ["Tab", "Enregistrer et passer à la cellule suivante"], ["Ctrl + Entrée", "Enregistrer un texte long"]]],
+  ["Fiche", [["Entrée", "Ajouter l'étape, le jalon ou le tag saisi"], ["Ctrl + Entrée", "Ajouter la note au journal"], ["Ctrl + V", "Coller une capture d'écran"]]],
+  ["Calendrier", [["← → ↑ ↓", "Changer de jour"]]],
+  ["Frise", [["← →", "Déplacer l'échéance ou le jalon sélectionné"], ["Maj + ← →", "Par semaine"], ["Alt + ← →", "Décaler toute la tâche"], ["Alt + ↑ ↓", "Changer de statut"], ["Entrée", "Valider le déplacement"]]]
+];
+function ouvrirAide() {
+  const box = $("#aide-liste");
+  box.textContent = "";
+  RACCOURCIS.forEach(([titre, l]) => {
+    const s = el("section"), dl = el("dl");
+    l.forEach(([k, t]) => {
+      const dt = el("dt");
+      k.split(" + ").forEach((x, i) => { if (i) dt.append(" + "); dt.appendChild(el("kbd", {}, x)); });
+      dl.append(dt, el("dd", {}, t));
+    });
+    s.append(el("h3", {}, titre), dl); box.appendChild(s);
+  });
+  $("#aide").showModal();
+}
 function wireJour() {
   $("#jour-board").addEventListener("click", e => {
     const r = e.target.closest("[data-report]");
@@ -5403,7 +5582,14 @@ function wire() {
   });
 
   /* Raccourcis */
+  $("#cfg-aide").addEventListener("click", ouvrirAide);
+  $("#aide-close").addEventListener("click", () => $("#aide").close());
+  $("#aide").addEventListener("click", e => { if (e.target.id === "aide") e.target.close(); });
   document.addEventListener("keydown", e => {
+    if ($("#aide").open) return;             // l'aide se ferme seule avec Échap
+    if (e.key === "?" && !e.ctrlKey && !e.metaKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) {
+      e.preventDefault(); ouvrirAide(); return;
+    }
     if (e.key === "Escape") {
       if (document.querySelector("dialog.pj-visionneuse[open]")) return;   // la visionneuse se ferme d'abord
       if (!$("#export-backdrop").hidden) closeExport();
@@ -5422,7 +5608,8 @@ function wire() {
       (view === "archives" ? $("#q-arch") : $("#q")).focus();
     }
     if (e.key === "n" && !e.ctrlKey && !e.metaKey && !e.altKey &&
-        !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) && view === "taches") {
+        !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) && view === "taches" &&
+        ["#sheet-backdrop", "#cfg-backdrop", "#synth-backdrop", "#export-backdrop"].every(x => $(x).hidden)) {
       e.preventDefault(); newTask();
     }
   });
