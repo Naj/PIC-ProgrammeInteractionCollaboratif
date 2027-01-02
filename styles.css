@@ -1692,6 +1692,7 @@ body:has(.fr-row.is-moving){cursor:grabbing;user-select:none}
 }
 /* Au-dessus des boutons du bas sur téléphone, en haut quand la fenêtre d'export occupe le bas */
 @media(max-width:720px){.toast-stack{bottom:calc(84px + env(safe-area-inset-bottom))}}
+@media(max-width:720px){body:has(#sheet-backdrop:not([hidden])) .toast-stack{bottom:calc(133px + env(safe-area-inset-bottom))}}
 body:has(#export-backdrop:not([hidden])) .toast-stack{bottom:auto;top:16px}
 
 .sheet-plus{display:grid;grid-template-columns:inherit;gap:inherit}
@@ -1862,3 +1863,15 @@ body.is-selection .toast-stack{bottom:calc(var(--sel-h,160px) + 12px)}
 .pd-grid2.pd-moitie{grid-template-columns:1fr 1fr;margin-bottom:12pt}
 .pv-mois{display:flex;align-items:flex-end;gap:3px;height:36px;border-bottom:1px solid #000000;margin:6px 0}
 .pv-mois i{flex:1;background:var(--brand)}
+
+/* ============ v36 : sélection dans les archives ============ */
+.sel-barre [hidden]{display:none}
+body.is-selection .rex-card{cursor:pointer;animation:none}
+body.is-selection .rex-links{display:none}
+.rex-card.is-sel{background:var(--hover);outline:2px solid var(--brand);outline-offset:-1px}
+.rex-top .sel-box{flex:none;align-self:center}
+body.is-selection .rex-todo button{display:none}
+@media(max-width:720px){
+  #btn-sel-arch{order:-1}
+  #sel-statut[hidden] ~ #sel-tag-moins{grid-column:1 / -1}
+}

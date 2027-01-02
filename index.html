@@ -97,29 +97,6 @@
 
     <div class="favs" id="favoris" role="group" aria-label="Filtres favoris" hidden></div>
 
-    <section class="sel-barre" id="sel-barre" aria-label="Actions sur la sélection" hidden>
-      <div class="sel-tete">
-        <strong id="sel-n" role="status"></strong>
-        <button type="button" class="link-btn" id="sel-tout"></button>
-        <button type="button" class="primary-btn" id="sel-fin">Terminé</button>
-      </div>
-      <div class="sel-gestes" role="group" aria-label="Archiver ou supprimer">
-        <button type="button" class="ghost-btn" id="sel-archiver">Archiver</button>
-        <button type="button" class="ghost-btn" id="sel-supprimer">Supprimer</button>
-        <button type="button" class="ghost-btn" id="sel-plus" aria-expanded="false" aria-controls="sel-actions">Plus</button>
-      </div>
-      <fieldset id="sel-actions">
-        <legend class="sr-only">Modifier les tâches sélectionnées</legend>
-        <select class="fsel" id="sel-statut" aria-label="Changer le statut"><option value="">Changer le statut</option></select>
-        <span class="sel-duo"><input type="date" id="sel-date" aria-label="Nouvelle échéance"><button type="button" class="ghost-btn" id="sel-date-ok">Fixer l'échéance</button></span>
-        <span class="sel-duo"><input type="text" id="sel-tag-plus" list="sel-tags" placeholder="Tag" aria-label="Tag à ajouter" autocomplete="off"><button type="button" class="ghost-btn" id="sel-tag-ok">Ajouter le tag</button></span>
-        <select class="fsel" id="sel-tag-moins" aria-label="Retirer un tag"></select>
-        <span class="sel-duo"><input type="text" id="sel-collab" list="sel-collabs" placeholder="Avec qui" aria-label="Nouvelle collaboration" autocomplete="off"><button type="button" class="ghost-btn" id="sel-collab-ok">Confier</button></span>
-        <datalist id="sel-tags"></datalist>
-        <datalist id="sel-collabs"></datalist>
-      </fieldset>
-    </section>
-
     <div class="table-scroll">
       <table class="pic-table" id="table-taches">
         <thead><tr id="head-row"></tr></thead>
@@ -152,6 +129,30 @@
     </section>
   </section>
 
+  <!-- ─── Barre de la sélection multiple (liste et archives) ─── -->
+  <section class="sel-barre" id="sel-barre" aria-label="Actions sur la sélection" hidden>
+    <div class="sel-tete">
+      <strong id="sel-n" role="status"></strong>
+      <button type="button" class="link-btn" id="sel-tout"></button>
+      <button type="button" class="primary-btn" id="sel-fin">Terminé</button>
+    </div>
+    <div class="sel-gestes" role="group" aria-label="Actions principales">
+      <button type="button" class="ghost-btn" id="sel-archiver">Archiver</button>
+      <button type="button" class="ghost-btn" id="sel-supprimer">Supprimer</button>
+      <button type="button" class="ghost-btn" id="sel-plus" aria-expanded="false" aria-controls="sel-actions">Plus</button>
+    </div>
+    <fieldset id="sel-actions">
+      <legend class="sr-only">Modifier les tâches sélectionnées</legend>
+      <select class="fsel" id="sel-statut" aria-label="Changer le statut"><option value="">Changer le statut</option></select>
+      <span class="sel-duo" id="sel-duo-date"><input type="date" id="sel-date" aria-label="Nouvelle échéance"><button type="button" class="ghost-btn" id="sel-date-ok">Fixer l'échéance</button></span>
+      <span class="sel-duo"><input type="text" id="sel-tag-plus" list="sel-tags" placeholder="Tag" aria-label="Tag à ajouter" autocomplete="off"><button type="button" class="ghost-btn" id="sel-tag-ok">Ajouter le tag</button></span>
+      <select class="fsel" id="sel-tag-moins" aria-label="Retirer un tag"></select>
+      <span class="sel-duo"><input type="text" id="sel-collab" list="sel-collabs" placeholder="Avec qui" aria-label="Nouvelle collaboration" autocomplete="off"><button type="button" class="ghost-btn" id="sel-collab-ok">Confier</button></span>
+      <datalist id="sel-tags"></datalist>
+      <datalist id="sel-collabs"></datalist>
+    </fieldset>
+  </section>
+
   <!-- ─── Vue Archives ─── -->
   <section class="view" id="view-archives" role="tabpanel" aria-label="Archives">
     <div class="page-head">
@@ -171,6 +172,7 @@
       <div class="seg-group" role="group" aria-label="Filtrer les REX" id="seg-rex"></div>
       <select class="fsel" id="f-collab-arch" aria-label="Filtrer par collaboration"><option value="">Collaboration</option></select>
       <select class="fsel" id="f-tag-arch" aria-label="Filtrer par tag"><option value="">Tag</option></select>
+      <button class="ibtn" id="btn-sel-arch" aria-pressed="false" title="Sélectionner plusieurs fiches" aria-label="Sélectionner plusieurs fiches"><svg class="svg-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 6l2 2 3.5-4M3 16l2 2 3.5-4M12 6.5h9M12 16.5h9"></path></svg></button>
     </div>
     <div class="rex-list" id="rex-list"></div>
     <div class="empty" id="empty-archives" hidden>
@@ -332,7 +334,7 @@
             <option value="7">7 jours avant</option>
           </select>
         </label>
-        <label class="switch-row"><input type="checkbox" id="cfg-bilan"><span>Proposer le bilan de la semaine dès le vendredi</span></label>
+        <label class="switch-row"><input type="checkbox" id="cfg-bilan"><span>Proposer le bilan de la semaine dès le vendredi, et celui de l'année en janvier</span></label>
         <p class="cfg-note" id="notif-state">Les notifications système demandent votre autorisation.</p>
         <button class="ghost-btn" id="cfg-notif-ask">Autoriser les notifications</button>
         <h4 class="cfg-sub">Rappel du matin, application fermée</h4>
