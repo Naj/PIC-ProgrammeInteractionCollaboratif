@@ -16,7 +16,14 @@ const BURST = 1.1;                            // durée d'une gerbe, en secondes
 const CONVERGE = 1.55, MARK = 2.25, FINALE = 8.60, COVER = 9.20;
 const GRID = [[-1,1],[0,1],[1,1],[-1,0],[0,0],[1,0],[-1,-1],[0,-1],[1,-1]];
 
-const ORANGE = [1, .475, 0], WHITE = [1, 1, 1], BLACK = [.035, .035, .035];
+const DOMINANTE = [1, .475, 0], WHITE = [1, 1, 1], BLACK = [.035, .035, .035];
+
+/* La couleur dominante suit le jeu de couleurs choisi dans les réglages */
+function teinte() {
+  const m = /^#([0-9a-f]{6})$/i.exec(getComputedStyle(document.documentElement).getPropertyValue("--brand").trim());
+  if (!m || m[1].toUpperCase() === "FF7900") { DOMINANTE[0] = 1; DOMINANTE[1] = .475; DOMINANTE[2] = 0; return; }
+  for (let i = 0; i < 3; i++) DOMINANTE[i] = parseInt(m[1].substr(i * 2, 2), 16) / 255;
+}
 
 /* ---------- petites mathématiques ---------- */
 const clamp = (x, a, b) => Math.min(b === undefined ? 1 : b, Math.max(a || 0, x));
@@ -116,6 +123,7 @@ void main(){
 }`;
 
 function create(canvas, opts) {
+  teinte();
   const force = !!(opts && opts.force);
   /* lift : hauteur finale du bloc ; zoom : taille, pour un usage en vignette */
   const lift = (opts && opts.lift) != null ? opts.lift : 1.24, zoom = (opts && opts.zoom) || 1;
@@ -200,7 +208,7 @@ function create(canvas, opts) {
         move(gx * spread + gx * (1 - e) * 1.8, gy * spread + (1 - e) * 3.2, (1 - e) * 7 - shock * 2),
         rotX((1 - e) * 3.4 + pull * 3), rotY((1 - e) * (i % 2 ? -2.6 : 2.6)), rotZ(pull * 2),
         size(s * (1 + shock), s * (1 + shock), s * (1 - shock))),
-        i % 2 ? WHITE : ORANGE);
+        i % 2 ? WHITE : DOMINANTE);
     });
   }
 
@@ -211,7 +219,7 @@ function create(canvas, opts) {
       const an = i * 2.399, v = 3.1 + (i * 37 % 11) * .28, s = .17 * (1 - a / 1.5) * (.6 + (i % 4) * .2);
       const r = (1 - Math.exp(-a * 2.6)) * v * 1.05;
       put(cube, chain(move(Math.cos(an) * r, .4 + Math.sin(an) * r * .8 - a * a * 1.1, ((i * 53 % 10) / 10 - .3) * r),
-        rotX(a * (4 + i % 5)), rotY(a * (3 + i % 4)), size(s, s, s)), i % 3 ? ORANGE : WHITE);
+        rotX(a * (4 + i % 5)), rotY(a * (3 + i % 4)), size(s, s, s)), i % 3 ? DOMINANTE : WHITE);
     }
   }
 
@@ -222,13 +230,13 @@ function create(canvas, opts) {
     const settle = 1 - outCubic(seg(t, MARK, 4.1));
     const calm = 1 - inOut(seg(t, FINALE - .5, FINALE + .1));
     const sway = Math.sin((t - MARK) * 1.05) * .36 * seg(t, 3, 4.4);
-    const cover = Math.hypot(cssW, cssH) / (95 * k) * .62;       // de quoi remplir l'écran d'orange
+    const cover = Math.hypot(cssW, cssH) / (95 * k) * .62;       // de quoi remplir l'écran de couleur
     const stamp = t > 7.02 ? Math.exp(-(t - 7.02) * 7) * Math.sin((t - 7.02) * 30) * .07 : 0;
     const s = mix(mix(outBack(born) * .98 + .02, .70, up), cover, plunge) * (1 + stamp);
     const body = chain(
       move(0, mix(mix(.4, lift, up), 0, plunge), -s * .3 * plunge),
       rotX((.13 + Math.sin(t * .8) * .05) * calm), rotY((-settle * 7.6 + sway) * calm), size(s, s, mix(s, .7, plunge)));
-    put(slab, body, ORANGE);
+    put(slab, body, DOMINANTE);
 
     /* Les trois lettres sortent de la face, l'une après l'autre, et y rentrent à la fin */
     const sc = .66, gap = .12, total = letters.reduce((a, l) => a + l.w, 0) * sc + gap * 2;
@@ -240,7 +248,7 @@ function create(canvas, opts) {
         const at = chain(body, move(x, -sc / 2, .3), size(sc, sc, depth));
         /* Ombre portée : la lettre écrasée sur la face et décalée selon la lumière */
         put(l.mesh, chain(body, move(x, -sc / 2, .303), [sc,0,0,0, 0,sc,0,0, depth*.42,-depth*.5,0.0001,0, 0,0,0,1]),
-          ORANGE, { flat:1, dim:.66 });
+          DOMINANTE, { flat:1, dim:.66 });
         put(l.mesh, at, BLACK, { side:1 });
       }
       x += l.w * sc + gap;
@@ -269,7 +277,7 @@ function create(canvas, opts) {
         if (s <= 0) continue;
         put(cube, chain(move(px + vx * a, py + vy * a - 3.9 * a * a, vz * a),
           rotX(a * (5 + i % 5) + i), rotY(a * (4 + i % 4) + i * 2), size(s, s, s)),
-          i % 6 === 2 ? WHITE : i % 6 === 5 ? BLACK : ORANGE);
+          i % 6 === 2 ? WHITE : i % 6 === 5 ? BLACK : DOMINANTE);
       }
     }
   }
@@ -332,6 +340,7 @@ function prepare() {
 
 function burst(x, y) {
   if (!prepare()) return false;
+  teinte();
   bursts.push({ x, y, start: performance.now() });
   veil.style.display = "";
   if (!running) { running = true; requestAnimationFrame(frame); }

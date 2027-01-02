@@ -7,6 +7,22 @@ des fichiers statiques déposés à la racine, prêts pour Cloudflare Pages.
 
 ---
 
+## Nouveautés — jeux de couleurs, réglages repliables, reports (janvier 2027, v28)
+
+- **Jeux de couleurs** (*Réglages → Apparence*) : orange, jaune, rouge ou vert, toujours avec le noir, en mode clair comme
+  en mode sombre. Le choix s'applique à l'application, à l'ouverture 3D, aux éclats, à l'icône de l'onglet et aux impressions.
+  Il est propre à chaque appareil. En jaune, les retards passent au rouge et « En attente » à l'orange ; en vert, les tâches
+  archivées passent au gris, pour que les alertes et les statuts restent distincts. L'icône de l'application installée reste orange.
+- **Réglages repliables** : huit sections, une seule ouverte à la fois, avec leur état affiché en regard du titre.
+- **Tout reporter** : dans *Aujourd'hui*, les retards affichés se déplacent ensemble à demain ou à lundi, avec *Annuler*.
+- **Compteur de reports** : « reportée 3 fois » dans la liste, *Aujourd'hui* et la fiche. Toute échéance repoussée plus tard
+  compte, quel que soit l'endroit. Le compteur part de zéro avec cette version, et pour chaque copie ou récurrence.
+
+Les couleurs se règlent en tête de `styles.css` (bloc « Jeux de couleurs »).
+
+Fichiers modifiés : `app.js`, `index.html`, `styles.css`, `css/taf-pieces-jointes.css`, `intro-3d.js`, `sw.js` (cache v28),
+`README.md`. Aucune donnée à migrer.
+
 ## Nouveautés — reporter, tags en double, rappel du bilan (janvier 2027, v27)
 
 - **Reporter une tâche en retard** : dans *Aujourd'hui*, les boutons *demain* et *lundi* déplacent l'échéance, avec *Annuler*.
