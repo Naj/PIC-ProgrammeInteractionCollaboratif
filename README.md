@@ -7,6 +7,33 @@ des fichiers statiques déposés à la racine, prêts pour Cloudflare Pages.
 
 ---
 
+## Nouveautés — REX au bon moment, étapes, jalons partout, recherche complète (janvier 2027, v23)
+
+**Corrections**
+- **Lien de partage** : *Révoquer le lien* le désactive maintenant aussi sur le serveur. *Couper les anciens liens* désactive
+  ceux qui avaient été révoqués avec une version précédente et qui fonctionnaient encore.
+- **Tâches récurrentes** : *Chaque mois* et *Chaque trimestre* gardent le même jour (31 janvier → 28 février → 31 mars).
+  *Annuler l'archivage* retire aussi la prochaine occurrence, sauf si elle a déjà été modifiée.
+- Le bouton *Annuler* d'un message annule bien l'action de ce message, même si une autre a suivi.
+
+**Nouveautés**
+- **Jalons** : losanges dans le calendrier (à l'écran, à glisser sur un autre jour, et à l'impression) et pris en compte
+  par les rappels, avec le même délai que les échéances. Un jalon passé ou atteint n'est plus rappelé.
+- **REX en cochant** : après les éclats de cubes, une carte propose d'écrire le REX et de noter la difficulté. Facultatif,
+  enregistré au fil de la frappe, désactivable dans *Réglages → Confort*.
+- **Déjà vécu** : dans la fiche, les REX passés ayant la même collaboration ou un tag en commun, les trois plus proches.
+- **Étapes à cocher** : dans la fiche, `Entrée` ajoute, et plusieurs lignes collées donnent plusieurs étapes. L'avancement
+  apparaît dans la liste, le calendrier, sur la barre de la frise et sur les impressions.
+- **Recherche complète** : tags, étapes, jalons, journal de bord, liens et noms des captures, sans tenir compte des accents.
+  La liste indique où le mot a été trouvé.
+
+Fichiers modifiés : `app.js`, `index.html`, `styles.css`, `sw.js` (cache v23), `functions/api/[[path]].js`,
+`worker-rappels/src/index.js`, `README.md`. Aucune migration D1, même clé de stockage.
+
+**À faire une fois** : le worker des rappels ne se déploie pas avec Pages. Recollez `worker-rappels/src/index.js` dans
+Cloudflare (*Workers & Pages* → votre worker de rappels → *Edit code* → *Deploy*) pour être prévenu le matin d'un jalon,
+même quand aucune tâche n'arrive à échéance.
+
 ## Nouveautés — ouverture en 3D et éclats de cubes (janvier 2027)
 
 **Ouverture en 3D** — neuf cubes tombent au rythme du marimba et fusionnent en un bloc orange d'où sortent les

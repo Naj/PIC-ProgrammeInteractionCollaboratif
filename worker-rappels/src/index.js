@@ -48,7 +48,15 @@ async function run(env) {
           AND echeance IS NOT NULL AND echeance <> '' AND echeance <= ?2`
     ).bind(space, limit).first();
 
-    if (!due || !due.n) continue;
+    /* Jalons non atteints prévus d'ici la fin du délai */
+    const jalons = await env.DB.prepare(
+      `SELECT COUNT(*) AS n FROM tasks, json_each(tasks.payload, '$.jalons') AS j
+        WHERE tasks.space = ?1 AND tasks.deleted = 0 AND tasks.archived = 0
+          AND COALESCE(json_extract(j.value, '$.fait'), 0) = 0
+          AND json_extract(j.value, '$.date') BETWEEN ?2 AND ?3`
+    ).bind(space, new Date().toISOString().slice(0, 10), limit).first();
+
+    if (!(due && due.n) && !(jalons && jalons.n)) continue;
 
     const subs = await env.DB.prepare(
       `SELECT endpoint FROM subs WHERE space = ?1`
