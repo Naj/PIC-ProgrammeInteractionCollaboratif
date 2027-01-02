@@ -293,7 +293,7 @@ const copierLiens = liens => (liens || []).map(l => ({ ...l, id: uid() }));
 /* ---------- État ---------- */
 let data = load();
 let view = "taches";
-let filters = { q:"", collab:"", ech:"", tag:"", statut:"", qArch:"", collabArch:"", tagArch:"", rexTodo:false };
+let filters = { q:"", collab:"", ech:"", tag:"", statut:"", qArch:"", collabArch:"", tagArch:"", anneeArch:"", rexTodo:false };
 let editing = null;          // fonction de validation de la cellule en cours
 let lastUndo = null;         // { type, id, suite } — suite : tâche récurrente créée par l'archivage
 
@@ -380,6 +380,7 @@ function oublierHistorique() { aAnnuler = []; aRefaire = []; etatConnu = new Map
 /* Une fiche ouverte ou un REX en cours de frappe ne font qu'une action ; sinon, une action par geste */
 function groupeAction() {
   if (sheetId) return "fiche" + sheetSession;
+  if (suite) return "suite" + suite.session + suite.ids[suite.i];
   if (rexOuvert && rexOuvert.carte) return "rex" + rexOuvert.t.id;
   if (!tourEnCours) { tourEnCours = {}; setTimeout(() => { tourEnCours = null; }, 0); }
   return tourEnCours;
@@ -625,6 +626,7 @@ function filteredArchives() {
   let list = archived().filter(t => matches(t, filters.qArch));
   if (filters.collabArch) list = list.filter(t => (t.collaboration || "") === filters.collabArch);
   if (filters.tagArch) list = list.filter(t => (t.tags || []).includes(filters.tagArch));
+  if (filters.anneeArch) list = list.filter(t => jourClos(t).slice(0, 4) === filters.anneeArch);
   if (filters.rexTodo) list = list.filter(t => !(t.rex || "").trim());
   return list.sort((a, b) => String(b.archivedAt || "").localeCompare(String(a.archivedAt || "")));
 }
@@ -801,7 +803,7 @@ function wireSelection() {
     burst(e.currentTarget.getBoundingClientRect()); ding();
     const l = modifierSelection(t => { if (clore(t)) suites++; },
       l => `${l.length > 1 ? "archivées" : "archivée"}${suites ? `, ${suites} ${suites > 1 ? "replanifiées" : "replanifiée"}` : ""}`,
-      l => { const n = l.filter(t => !(t.rex || "").trim()).length; return n ? [`Écrire ${n > 1 ? `les ${n} REX` : "le REX"}`, () => setView("archives")] : null; });
+      l => { const n = l.filter(t => !(t.rex || "").trim()).length; return n ? [`Écrire ${n > 1 ? `les ${n} REX` : "le REX"}`, () => ouvrirSuite(l)] : null; });
     if (l) l.some(proposerCloture);
   });
   $("#sel-supprimer").addEventListener("click", () => {
@@ -975,6 +977,10 @@ function refreshCounters() {
     .sort((x, y) => x.localeCompare(y, "fr"));
   fillSelect($("#f-collab"), opts(actives()), filters.collab, "Collaboration");
   fillSelect($("#f-collab-arch"), opts(archived()), filters.collabArch, "Collaboration");
+  const annees = [...new Set(archived().map(t => jourClos(t).slice(0, 4)).filter(Boolean))].sort().reverse();
+  if (!annees.includes(filters.anneeArch)) filters.anneeArch = "";
+  fillSelect($("#f-annee-arch"), annees, filters.anneeArch, "Année");
+  $("#f-annee-arch").hidden = annees.length < 2;      // rien à trier avec une seule année
   refreshTagSelects();
   renderStatutSeg();
   renderRexSeg();
@@ -2149,6 +2155,9 @@ function renderArchives() {
     card.appendChild(main);
     box.appendChild(card);
   });
+  const sans = list.filter(t => !(t.rex || "").trim()).length;
+  $("#btn-suite").hidden = !sans;
+  $("#btn-suite").textContent = sans > 1 ? `Écrire les ${sans} REX` : "Écrire le REX";
   if (view === "archives") renderBarreSelection();
 }
 function leadTime(t) {
@@ -4213,6 +4222,72 @@ function synthData(range) {
 
 let synthRange = "q-current";
 
+/* ---------- REX à la suite ----------
+   Une fiche après l'autre ; le texte est gardé au fil de la frappe, comme dans la fiche. */
+let suite = null;        // { ids, i, session }
+const tacheSuite = () => suite && data.tasks.find(t => t.id === suite.ids[suite.i] && !t.deleted);
+function ouvrirSuite(liste) {
+  const ids = liste.filter(t => !t.deleted && t.archived && !(t.rex || "").trim()).map(t => t.id);
+  if (!ids.length) { toast("Tous les REX sont déjà écrits.", "ok"); return; }
+  if (rexOuvert) fermerRex();
+  suite = { ids, i:0, session:Date.now() };
+  $("#suite").showModal();
+  renderSuite();
+}
+function allerSuite(pas) {
+  let i = suite.i + pas;
+  while (suite.ids[i] && !data.tasks.some(t => t.id === suite.ids[i] && !t.deleted)) i += pas;      // supprimée entre-temps
+  if (i >= suite.ids.length) { $("#suite").close(); return; }
+  if (i >= 0) { suite.i = i; renderSuite(); }
+}
+function finirSuite() {
+  if (!suite) return;
+  const l = suite.ids.map(id => data.tasks.find(t => t.id === id)).filter(t => t && !t.deleted);
+  const n = l.filter(t => (t.rex || "").trim()).length, reste = l.length - n;
+  suite = null;
+  renderView(); renderArchives(); renderBoard();
+  if (n) toast(`${n} REX ${n > 1 ? "écrits" : "écrit"}${reste ? `, ${reste} à écrire plus tard` : ""}.`, "ok");
+}
+function renderSuite() {
+  const t = tacheSuite(), box = $("#suite-corps"), n = suite.ids.length, der = suite.i === n - 1;
+  if (!t) { allerSuite(1); return; }
+  $("#suite-rang").textContent = `${suite.i + 1} sur ${n}`;
+  $("#suite-barre").style.width = (suite.i + 1) / n * 100 + "%";
+  $("#suite-avant").disabled = suite.i === 0;
+  box.textContent = "";
+  box.append(el("h3", {}, t.sujet || "Sans sujet"),
+    el("p", { class:"psub" }, [(t.collaboration || "").trim(), `du ${frDate(debutTache(t))} au ${frDate(jourClos(t))}`].filter(Boolean).join(" · ")));
+  /* De quoi se souvenir de la tâche avant d'écrire */
+  const journal = (t.comments || []).filter(c => !c.deleted).sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 3);
+  const notes = ["objectif", "action", "commentaire"].filter(k => (t[k] || "").trim()).map(k => [labelOf(k), t[k].trim()])
+    .concat(journal.map(c => ["Journal, " + frDate(todayISO(c.at)), c.texte]));
+  if (notes.length) {
+    const dl = el("dl", { class:"suite-rappel" });
+    notes.forEach(([k, v]) => dl.append(el("dt", {}, k), el("dd", {}, v)));
+    box.appendChild(dl);
+  }
+  const champ = el("div", { class:"form-field is-rex" });
+  const ta = el("textarea", { id:"suite-texte", rows:"5", placeholder:"Ce qui a marché, ce que je referais autrement." });
+  ta.value = t.rex || "";
+  const dire = () => { const ecrit = !!ta.value.trim(); $("#suite-ok").textContent = der ? "Terminer" : ecrit ? "Suivant" : "Passer"; $("#suite-ok").className = ecrit || der ? "primary-btn" : "ghost-btn"; };
+  ta.addEventListener("input", () => { t.rex = ta.value; touch(t); save(); queueSync(); dire(); });
+  champ.append(el("label", { for:"suite-texte" }, labelOf("rex")), ta);
+  box.appendChild(champ);
+  const c = cols().find(x => x.key === "score");
+  if (c) box.appendChild(sheetScore(t, c, false));
+  dire();
+  box.scrollTop = 0;
+  ta.focus({ preventScroll:true });
+}
+function wireSuite() {
+  const d = $("#suite");
+  $("#btn-suite").addEventListener("click", () => ouvrirSuite(filteredArchives()));
+  $("#suite-ok").addEventListener("click", () => allerSuite(1));
+  $("#suite-avant").addEventListener("click", () => allerSuite(-1));
+  $("#suite-fermer").addEventListener("click", () => d.close());
+  d.addEventListener("close", finirSuite);
+  d.addEventListener("keydown", e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); allerSuite(1); } });
+}
 function openSynth() {
   $("#synth-range").value = synthRange;
   renderSynth();
@@ -5828,7 +5903,7 @@ function anneeAProposer() {
   return b.closes.length && s.anneeMasquee !== String(b.annee) ? b : null;
 }
 const REX_CARTE = 6;
-function carteBilan(id, titre, closes, imprimer, masquer, direMasquer) {
+function carteBilan(id, titre, closes, imprimer, masquer, direMasquer, annee) {
   const s = el("section", { class:"panel jour-sec is-bilan", "aria-labelledby":id });
   const sans = closes.filter(t => !(t.rex || "").trim());
   s.append(el("h3", { class:"ptitle", id }, titre),
@@ -5846,11 +5921,16 @@ function carteBilan(id, titre, closes, imprimer, masquer, direMasquer) {
   const act = el("div", { class:"bilan-act" });
   const imp = el("button", { type:"button", class:"ghost-btn" }, "Imprimer le bilan");
   imp.addEventListener("click", imprimer);
+  if (sans.length > 1) {
+    const ecrire = el("button", { type:"button", class:"dark-btn" }, "Écrire les REX à la suite");
+    ecrire.addEventListener("click", () => ouvrirSuite(sans));
+    act.appendChild(ecrire);
+  }
   act.appendChild(imp);
   if (sans.length > REX_CARTE + 1) {
     const tous = el("button", { type:"button", class:"link-btn" }, "Voir tous les REX à écrire");
     tous.addEventListener("click", () => {
-      Object.assign(filters, { qArch:"", collabArch:"", tagArch:"", rexTodo:true });
+      Object.assign(filters, { qArch:"", collabArch:"", tagArch:"", anneeArch:annee || "", rexTodo:true });
       $("#q-arch").value = ""; refreshCounters(); setView("archives");
     });
     act.appendChild(tous);
@@ -5864,11 +5944,11 @@ function carteBilan(id, titre, closes, imprimer, masquer, direMasquer) {
 const carteSemaine = b => carteBilan("bilan-titre", "Bilan de la semaine", b.closes,
   () => { exp.semaine.recul = "0"; openExport("semaine"); }, () => { data.settings.bilanMasque = b.du; }, "Masquer cette semaine");
 const carteAnnee = b => carteBilan("annee-titre", "Bilan de l'année " + b.annee, b.closes.slice().sort((x, y) => String(y.archivedAt).localeCompare(String(x.archivedAt))),
-  () => { exp.annee.annee = String(b.annee); openExport("annee"); }, () => { data.settings.anneeMasquee = String(b.annee); }, "Masquer");
+  () => { exp.annee.annee = String(b.annee); openExport("annee"); }, () => { data.settings.anneeMasquee = String(b.annee); }, "Masquer", String(b.annee));
 /* Hors de la vue « Aujourd'hui », un seul message par semaine, et un seul par an */
 function rappelBilan() {
   /* Une fiche ou une fenêtre ouverte : le message couvrirait ses boutons, il attend la minute suivante */
-  if (["#sheet-backdrop", "#cfg-backdrop", "#export-backdrop", "#synth-backdrop"].some(x => !$(x).hidden)) return;
+  if (["#sheet-backdrop", "#cfg-backdrop", "#export-backdrop", "#synth-backdrop"].some(x => !$(x).hidden) || $("dialog[open]")) return;
   const an = anneeAProposer();
   if (an && data.settings.anneeRappelee !== String(an.annee)) {
     data.settings.anneeRappelee = String(an.annee); save();
@@ -6098,6 +6178,7 @@ function wire() {
   wireJour();
   wireFrise();
   $("#q-arch").addEventListener("input", e => { filters.qArch = e.target.value; renderArchives(); });
+  $("#f-annee-arch").addEventListener("change", e => { filters.anneeArch = e.target.value; renderArchives(); refreshCounters(); });
   $("#f-collab-arch").addEventListener("change", e => { filters.collabArch = e.target.value; renderArchives(); });
 
   /* Tri */
@@ -6256,6 +6337,7 @@ function wire() {
   $("#btn-push-off").addEventListener("click", disablePush);
 
   /* Synthèse REX */
+  wireSuite();
   $("#btn-synth").addEventListener("click", openSynth);
   $("#btn-bilan").addEventListener("click", () => openExport("semaine"));
   $("#btn-annee").addEventListener("click", () => openExport("annee"));
@@ -6350,7 +6432,7 @@ function wire() {
   $("#aide-close").addEventListener("click", () => $("#aide").close());
   $("#aide").addEventListener("click", e => { if (e.target.id === "aide") e.target.close(); });
   document.addEventListener("keydown", e => {
-    if ($("#aide").open || $("#partage").open) return;             // l'aide se ferme seule avec Échap
+    if ($("#aide").open || $("#partage").open || $("#suite").open) return;             // l'aide se ferme seule avec Échap
     if (e.key === "?" && !e.ctrlKey && !e.metaKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) {
       e.preventDefault(); ouvrirAide(); return;
     }

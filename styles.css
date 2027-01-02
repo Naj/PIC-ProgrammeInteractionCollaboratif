@@ -1875,3 +1875,24 @@ body.is-selection .rex-todo button{display:none}
   #btn-sel-arch{order:-1}
   #sel-statut[hidden] ~ #sel-tag-moins{grid-column:1 / -1}
 }
+
+/* ============ v37 : REX à la suite, filtre par année ============ */
+.fsel[hidden],#btn-suite[hidden]{display:none}
+.suite{width:min(640px,calc(100vw - 24px))}
+.suite[open]{display:flex;flex-direction:column;overflow:hidden}
+.suite #suite-titre{flex:1}
+#suite-rang{font-size:14px;font-weight:700;color:var(--text-2);white-space:nowrap}
+.suite-prog{height:3px;background:var(--line);flex:none}
+.suite-prog i{display:block;height:100%;background:var(--brand)}
+.suite-corps{padding:20px 24px;display:flex;flex-direction:column;gap:12px;overflow:auto;min-height:0}
+.suite-corps > *{flex:none}
+.suite-corps h3{margin:0;font-size:20px;line-height:26px;overflow-wrap:anywhere}
+.suite-corps .psub{margin:0}
+.suite-rappel{margin:0;padding:12px 14px;background:var(--bg-soft);font-size:14px;line-height:20px;max-height:180px;overflow:auto}
+.suite-rappel dt{font-size:12px;font-weight:700;color:var(--text-2)}
+.suite-rappel dd{margin:0 0 8px;white-space:pre-wrap;overflow-wrap:anywhere}
+.suite-rappel dd:last-child{margin-bottom:0}
+.suite-pied{display:flex;justify-content:space-between;gap:12px;padding:12px 24px calc(12px + env(safe-area-inset-bottom));border-top:1px solid var(--line);flex:none}
+.suite-pied button{min-width:120px}
+.suite .sheet-head{align-items:center;padding-left:24px;padding-right:24px}
+@media(max-width:720px){.suite .sheet-head,.suite-corps,.suite-pied{padding-left:16px;padding-right:16px}}
