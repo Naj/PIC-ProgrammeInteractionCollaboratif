@@ -357,16 +357,41 @@ function purgeTombstones() {
   if (data.tasks.length !== before) save();
   /* Une tâche supprimée garde ses images tant que l'annulation reste possible
      sur un autre appareil ; elles partent avec la trace de suppression. */
-  if (PJ()) purgees.forEach(t => {
-    if (!(t.captures || []).length) return;
-    PJ().capturesDb.supprimerParTache(t.id).catch(() => {});
-    const s = PJ().capturesSync;
-    if (s && s.estActif()) t.captures.forEach(c => s.supprimer(c.id).catch(() => {}));
-  });
+  purgees.forEach(supprimerImages);
 }
 function save() {
   try { localStorage.setItem(STORE_KEY, JSON.stringify(data)); }
   catch (e) { toast("Sauvegarde impossible : l'espace du navigateur est plein.", "warn"); }
+}
+/* « false » plutôt qu'un champ retiré : la fusion recopie les champs présents, un champ absent
+   laisserait la tâche supprimée sur les autres appareils. */
+function retablir(t) { t.deleted = false; t.deletedAt = ""; touch(t); }
+function supprimerImages(t) {
+  if (!PJ() || !(t.captures || []).length) return;
+  PJ().capturesDb.supprimerParTache(t.id).catch(() => {});
+  const s = PJ().capturesSync;
+  if (s && s.estActif()) t.captures.forEach(c => s.supprimer(c.id).catch(() => {}));
+}
+/* Corbeille : ce qui a été supprimé à la main et garde un contenu, jusqu'à purgeTombstones() */
+function corbeille() {
+  const crees = new Set(data.tasks.filter(t => !t.kind).map(t => t.createdAt));
+  return data.tasks.filter(t => t.deleted && !t.sansRetour && nomElement(t) &&
+    !(t.kind === "note" && crees.has(t.deletedAt)))          // note devenue une tâche
+    .sort((a, b) => String(b.deletedAt || "").localeCompare(String(a.deletedAt || "")));
+}
+const nomElement = t => String((t.kind === "note" ? t.texte : t.sujet || t.action || t.objectif || t.commentaire || t.collaboration) || "").trim();
+/* Efface le contenu et ne garde que la trace utile aux autres appareils. Sans retour possible. */
+function effacerContenu(t) {
+  supprimerImages(t);
+  const garder = ["id", "kind", "createdAt", "updatedAt", "deleted", "deletedAt", "captures"];
+  Object.keys(t).forEach(k => {
+    if (garder.includes(k)) return;
+    const v = t[k];
+    t[k] = Array.isArray(v) ? [] : typeof v === "string" ? "" : typeof v === "boolean" ? false : typeof v === "number" ? 0 : null;
+  });
+  t.captures = (t.captures || []).map(c => ({ id:c.id, synchro:true }));      // pour que chaque appareil efface ses copies
+  if (!t.deleted) { t.deleted = true; t.deletedAt = new Date().toISOString(); }
+  t.sansRetour = true; touch(t);
 }
 const cols     = () => data.columns;
 const visCols  = () => data.columns.filter(c => c.visible);
@@ -901,7 +926,7 @@ function enregistrerModele(t) {
   save(); queueSync();
   toast(`Modèle « ${cible.sujet} » ${m ? "mis à jour" : "enregistré"}.`, "ok", "Annuler", () => {
     if (avant) cible.modele = avant;
-    else { cible.deleted = true; cible.deletedAt = new Date().toISOString(); }
+    else { cible.deleted = cible.sansRetour = true; cible.deletedAt = new Date().toISOString(); }
     touch(cible); save(); queueSync();
   });
 }
@@ -958,7 +983,7 @@ function renderModeles() {
     const ut = el("button", { type:"button", class:"ghost-btn" }, "Utiliser"), rm = el("button", { type:"button", class:"link-btn" }, "Supprimer");
     ut.addEventListener("click", () => { closeCfg(); setView("taches"); newTask(null, m.id); });
     rm.addEventListener("click", () => {
-      const poser = v => { m.deleted = v; m.deletedAt = v ? new Date().toISOString() : undefined; touch(m); save(); queueSync(); renderModeles(); majEtatsCfg(); };
+      const poser = v => { if (v) { m.deleted = true; m.deletedAt = new Date().toISOString(); touch(m); } else retablir(m); save(); queueSync(); renderModeles(); renderCorbeille(); majEtatsCfg(); };
       poser(true);
       toast(`Modèle « ${m.sujet} » supprimé.`, "ok", "Annuler", () => poser(false));
     });
@@ -971,17 +996,63 @@ function renderModeles() {
   });
 }
 
+/* ---------- Corbeille (Réglages) ---------- */
+let corbeilleEntiere = false;
+function renderCorbeille() {
+  const box = $("#corbeille"), l = corbeille(), vus = corbeilleEntiere ? l : l.slice(0, 10);
+  box.textContent = "";
+  $("#corbeille-vider").hidden = !l.length;
+  if (!l.length) box.appendChild(el("li", { class:"cfg-note" }, "La corbeille est vide."));
+  vus.forEach(t => {
+    const li = el("li", { class:"corb-l" }), c = el("div"), nom = nomElement(t);
+    c.append(el("b", {}, nom), el("small", {}, [t.kind === "note" ? "Note" : t.kind === "modele" ? "Modèle" : t.archived ? "Tâche archivée" : "Tâche",
+      "supprimé" + (t.kind === "modele" ? "" : "e") + " le " + frDate(todayISO(t.deletedAt))].join(" · ")));
+    const b = el("button", { type:"button", class:"ghost-btn", "aria-label":`Rétablir « ${nom} »` }, "Rétablir");
+    b.addEventListener("click", () => {
+      retablir(t); save(); queueSync(); renderAll(); renderCorbeille(); renderModeles(); renderDoublons();
+      toast(`« ${nom} » ${t.kind === "modele" ? "rétabli" : "rétablie"}${t.kind === "note" ? " dans les notes" : t.kind ? "" : t.archived ? " dans les archives" : " dans les tâches"}.`, "ok");
+      ($("#corbeille button") || $('[data-cfg="corbeille"] > summary')).focus();
+    });
+    li.append(c, b); box.appendChild(li);
+  });
+  if (l.length > vus.length) {
+    const li = el("li"), b = el("button", { type:"button", class:"link-btn" }, `Afficher les ${l.length - vus.length} autres`);
+    b.addEventListener("click", () => { corbeilleEntiere = true; renderCorbeille(); });
+    li.appendChild(b); box.appendChild(li);
+  }
+}
+function viderCorbeille() {
+  const l = corbeille();
+  if (!l.length || !confirm(`Effacer définitivement ${P.s(l.length, "élément")}, captures comprises${data.sync.enabled ? ", ici et sur vos autres appareils" : ""} ? Cette fois, rien ne pourra être rétabli.`)) return;
+  $$("#toasts > .toast").forEach(x => x.fermer());          // un « Annuler » encore affiché n'aurait plus rien à rétablir
+  l.forEach(effacerContenu);
+  lastUndo = null;
+  save(); queueSync(); renderCorbeille(); majEtatsCfg();
+  toast("Corbeille vidée.", "ok");
+}
+
 /* ============================================================
    Découper une tâche : chaque étape restante devient une tâche liée
    ============================================================ */
+/* Échéances étalées d'aujourd'hui à la date finale, la dernière tombant ce jour-là. Un week-end est ramené au vendredi. */
+function repartirEcheances(fin, n) {
+  const today = todayISO(), jours = fin ? ecartJours(today, fin) : 0;
+  return Array.from({ length:n }, (_, i) => {
+    if (i === n - 1 || jours < 1) return fin || "";
+    const d = ajoutJours(today, Math.max(1, Math.round(jours * (i + 1) / n))), j = dateDe(d).getDay();
+    const v = j === 6 ? ajoutJours(d, -1) : j === 0 ? ajoutJours(d, -2) : d;
+    return v > today ? v : d;
+  });
+}
 const etapesRestantes = t => (t.etapes || []).filter(e => !e.fait);
 function decouperTache(id) {
   const t = data.tasks.find(x => x.id === id), reste = t ? etapesRestantes(t) : [];
   if (!t || t.archived || reste.length < 2) return;
   const now = new Date().toISOString(), avant = { etapes:t.etapes, linkedTo:t.linkedTo, reports:t.reports };
-  const filles = reste.map(e => ({
+  const dates = repartirEcheances(t.echeance, reste.length), reparties = dates.some(d => d !== dates[0]);
+  const filles = reste.map((e, i) => ({
     id:uid(), date:todayISO(), sujet:e.titre + (t.sujet ? " · " + t.sujet : ""), collaboration:t.collaboration || "", objectif:t.objectif || "",
-    echeance:t.echeance || "", action:"", commentaire:"", rex:"", archived:false, deleted:false,
+    echeance:dates[i], action:"", commentaire:"", rex:"", archived:false, deleted:false,
     ...taskDefaults(), tags:[...(t.tags || [])], linkedTo:[t.id], issueDe:t.id, createdAt:now, updatedAt:now
   }));
   data.tasks.unshift(...filles);
@@ -989,13 +1060,21 @@ function decouperTache(id) {
   t.linkedTo = [...(t.linkedTo || []), ...filles.map(f => f.id)];
   t.reports = 0;
   touch(t); save(); queueSync(); renderAll();
-  toast(`« ${t.sujet || "Tâche"} » découpée en ${filles.length} tâches liées.`, "ok", "Annuler", () => {
+  toast(`« ${t.sujet || "Tâche"} » découpée en ${filles.length} tâches liées${reparties ? `, réparties jusqu'au ${frDate(t.echeance)}` : ""}.`, "ok", "Annuler", () => {
     const ids = new Set(filles.map(f => f.id));
-    data.tasks.forEach(x => { if (ids.has(x.id)) { x.deleted = true; x.deletedAt = new Date().toISOString(); touch(x); } });
+    data.tasks.forEach(x => { if (ids.has(x.id)) { x.deleted = x.sansRetour = true; x.deletedAt = new Date().toISOString(); touch(x); } });
     const c = data.tasks.find(x => x.id === id);
     if (c) { c.etapes = avant.etapes; c.linkedTo = avant.linkedTo; c.reports = avant.reports; touch(c); }
     save(); queueSync(); renderAll();
-  });
+  }, reparties ? ["Même date pour toutes", () => {
+    const fin = dates[dates.length - 1];
+    filles.forEach((f, i) => {
+      const x = data.tasks.find(y => y.id === f.id);           // une date changée entre-temps est gardée
+      if (x && !x.archived && !x.deleted && x.echeance === dates[i]) { x.echeance = fin; touch(x); }
+    });
+    save(); queueSync(); renderAll();
+    toast(`Échéance au ${frDate(fin)} pour toutes.`, "ok");
+  }] : undefined);
 }
 
 /* Duplication : tout est repris sauf l'historique propre à la tâche d'origine */
@@ -1110,10 +1189,21 @@ function fermerRex(remplace) {
   clearTimeout(r.minuteur);
   if (r.carte) { r.carte.remove(); renderArchives(); }
   if (remplace && r.t.archived) toastArchivee(r.t, r.action);      // l'annulation reste possible
+  setTimeout(() => proposerCloture(r.t), 0);      // après une éventuelle annulation de l'archivage
+}
+/* Dernière tâche liée terminée : on propose de clore la tâche d'origine, avec son REX */
+function proposerCloture(t) {
+  if (!t.archived || t.deleted) return;
+  const p = actives().find(x => (x.linkedTo || []).includes(t.id) && !etapesRestantes(x).length &&
+    (l => l.includes(t) && l.every(y => y.archived))(tachesIssues(x)));
+  if (p) toast(`Toutes les tâches issues de « ${p.sujet || "la tâche d'origine"} » sont terminées.`, "ok", "La clore", () => {
+    const c = data.tasks.find(x => x.id === p.id);
+    if (c && !c.archived && !c.deleted) archiveTask(c.id);
+  });
 }
 function proposerRex(t, action, attente) {
   fermerRex(true);
-  if (data.settings.rexRapide === false || (t.rex || "").trim()) { toastArchivee(t, action); return; }
+  if (data.settings.rexRapide === false || (t.rex || "").trim()) { toastArchivee(t, action); proposerCloture(t); return; }
   const r = rexOuvert = { t, action, carte:null };
   r.minuteur = setTimeout(() => {
     if (["#sheet-backdrop", "#cfg-backdrop", "#export-backdrop", "#synth-backdrop"].some(s => !$(s).hidden)) { fermerRex(true); return; }
@@ -1159,8 +1249,8 @@ function carteRex(r) {
 function restoreTask(id) {
   const t = data.tasks.find(x => x.id === id);
   if (!t) return;
-  t.archived = false; delete t.archivedAt; delete t.deleted; delete t.deletedAt;
-  touch(t);
+  t.archived = false; delete t.archivedAt;
+  retablir(t);
   save(); queueSync(); renderTable(); renderArchives(); renderBoard();
   toast(`« ${t.sujet || "Tâche"} » réactivée.`, "ok");
 }
@@ -1181,14 +1271,13 @@ function undo(action) {
   if (a.type === "archive") {
     /* La prochaine occurrence créée par l'archivage s'en va aussi, sauf si elle a déjà été modifiée. */
     const s = a.suite && data.tasks.find(x => x.id === a.suite.id);
-    if (s && !s.deleted && s.updatedAt === a.suite.le) { s.deleted = true; s.deletedAt = new Date().toISOString(); touch(s); }
+    if (s && !s.deleted && s.updatedAt === a.suite.le) { s.deleted = s.sansRetour = true; s.deletedAt = new Date().toISOString(); touch(s); }
     restoreTask(a.id);
   }
   else if (a.type === "delete") {
     const t = data.tasks.find(x => x.id === a.id);
     if (t) {
-      delete t.deleted; delete t.deletedAt;
-      touch(t);
+      retablir(t);
       save(); queueSync(); renderTable(); renderArchives(); renderBoard();
       toast("Tâche rétablie.", "ok");
     }
@@ -2653,6 +2742,7 @@ function majEtatsCfg() {
     modeles: String(modeles().length || ""),
     partage: data.sync.shareToken ? "Lien actif" : "",
     doublons: n ? n + " à réunir" : "Aucun",
+    corbeille: String(corbeille().length || "Vide"),
     donnees: P.s(live().length, "tâche")
   };
   $$(".cfg-block").forEach(b => { $(".cfg-etat", b).textContent = etats[b.dataset.cfg] || ""; });
@@ -2688,8 +2778,10 @@ function openCfg(section) {
   $("#cfg-bilan").checked = data.settings.bilanVendredi !== false;
   $("#cfg-sauv").checked = data.settings.rappelSauv !== false;
   majEtatSauvegarde();
+  corbeilleEntiere = false;
   renderDoublons();
   renderModeles();
+  renderCorbeille();
   majEtatsCfg();
   updateNotifState();
   const bytes = new Blob([JSON.stringify(data)]).size;
@@ -3059,7 +3151,7 @@ function deleteNote(id) {
   lastUndo = { type:"delete", id };
   toast("Note supprimée.", "warn", "Annuler", () => {
     const t = data.tasks.find(x => x.id === id);
-    if (t) { delete t.deleted; delete t.deletedAt; touch(t); save(); queueSync(); renderNotes(); }
+    if (t) { retablir(t); save(); queueSync(); renderNotes(); }
   });
 }
 
@@ -3075,7 +3167,7 @@ function noteToTask(id) {
     archived:false, createdAt:now, updatedAt:now
   };
   data.tasks.unshift(t);
-  n.deleted = true;
+  n.deleted = n.sansRetour = true;
   n.deletedAt = now;
   touch(n);
   save(); queueSync();
@@ -5613,6 +5705,7 @@ function wire() {
     if (data.settings.cfgSection !== b.dataset.cfg) { data.settings.cfgSection = b.dataset.cfg; save(); }
   }));
   $("#cfg").addEventListener("change", () => majEtatsCfg());
+  $("#corbeille-vider").addEventListener("click", viderCorbeille);
   $("#cfg-sauv").addEventListener("change", e => { data.settings.rappelSauv = e.target.checked; save(); });
   $("#cfg-bilan").addEventListener("change", e => { data.settings.bilanVendredi = e.target.checked; save(); if (data.settings.vue === "jour") renderJour(); });
   $("#cfg-matin").addEventListener("change", e => { data.settings.matin = e.target.checked; save(); });
@@ -5657,12 +5750,9 @@ function wire() {
 
     /* On ne vide pas la liste : on marque tout comme supprimé, sinon la
        synchronisation suivante redescendrait les tâches depuis le serveur. */
-    const now = new Date().toISOString();
+    $$("#toasts > .toast").forEach(x => x.fermer());
     data.tasks.forEach(t => {
-      if (t.deleted) return;
-      t.deleted = true;
-      t.deletedAt = now;
-      t.updatedAt = now;
+      if (!t.sansRetour) effacerContenu(t);
     });
     lastUndo = null;
     save();
