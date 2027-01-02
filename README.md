@@ -7,6 +7,12 @@ des fichiers statiques déposés à la racine, prêts pour Cloudflare Pages.
 
 ---
 
+## Correctif — bouton « Passer » de l'ouverture (janvier 2027)
+
+Le bouton **Passer** réagissait au clic mais restait invisible pendant l'ouverture animée, tout comme
+**Activer le son** et le sigle **TAF** du carré orange. Une animation commune avait été perdue lors de la
+refonte d'octobre 2026 ; elle est rétablie. Fichiers modifiés : `styles.css`, `sw.js` (cache v20), `README.md`.
+
 ## Nouveautés — jalons, statut par glisser-déposer, ligne de charge (janvier 2027)
 
 **Jalons**
