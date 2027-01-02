@@ -31,7 +31,7 @@ const COL_WIDTH = { date:7, sujet:12, collaboration:10, objectif:10,
 const DEFAULT_SETTINGS = {
   reminders:true, lead:1, sound:true, rexRapide:true, dense:false, intro:true, introSon:true,
   sortKey:"echeance", sortDir:"asc",
-  vue:"liste",           // liste | calendrier | frise
+  vue:"liste",           // jour | liste | calendrier | frise
   friseZoom:"mois",      // semaine | mois | trimestre
   calArchives:false,     // calendrier : afficher les tâches archivées
   friseArchives:false,   // frise : afficher les tâches archivées
@@ -109,6 +109,28 @@ function initials(name) {
   const w = String(name || "").trim().split(/\s+/).filter(Boolean);
   if (!w.length) return "";
   return (w.length === 1 ? w[0].slice(0, 2) : w[0][0] + w[1][0]).toUpperCase();
+}
+/* Collaborations déjà saisies : une seule graphie par nom, la plus employée, les plus fréquentes d'abord */
+function collaborationsConnues(sauf) {
+  const noms = new Map();
+  live().forEach(t => {
+    const v = (t.collaboration || "").trim();
+    if (!v || t.id === sauf) return;
+    const g = noms.get(sansAccent(v)) || new Map();
+    g.set(v, (g.get(v) || 0) + 1);
+    noms.set(sansAccent(v), g);
+  });
+  return [...noms].map(([cle, g]) => {
+    const l = [...g].sort((a, b) => b[1] - a[1]);
+    return { cle, nom:l[0][0], n:l.reduce((s, x) => s + x[1], 0) };
+  }).sort((a, b) => b.n - a.n || a.nom.localeCompare(b.nom, "fr"));
+}
+function proposerCollaborations(input, id) {
+  const dl = el("datalist", { id:"collabs-" + input.id });
+  collaborationsConnues(id).forEach(c => dl.appendChild(el("option", { value:c.nom })));
+  input.setAttribute("list", dl.id);
+  input.setAttribute("autocomplete", "off");
+  return dl;
 }
 /* Une couleur stable par tag, tirée de la palette secondaire Orange */
 function tagCls(tag) {
@@ -438,8 +460,6 @@ function rowFor(t, i) {
       (t.tags || []).forEach(tg => meta.appendChild(el("span", { class:tagCls(tg) }, tg)));
       if (t.date && !visCols().some(x => x.key === "date")) meta.appendChild(el("span", { class:"sujet-date" }, "créée le " + frDate(t.date)));
       if (PJ() && aDesPJ(t)) meta.appendChild(PJ().piecesJointes.indicateurs(t));
-      const etp = pastilleEtapes(t);
-      if (etp) meta.appendChild(etp);
       const ou = trouveDans(t, filters.q, [t.sujet, ...(t.tags || []), ...visCols().map(x => cellValue(t, x))].join(" "));
       if (ou) meta.appendChild(ou);
       if (meta.childNodes.length) cell.appendChild(meta);
@@ -468,6 +488,7 @@ function rowFor(t, i) {
     } else cell.classList.add("is-empty");
 
     td.appendChild(cell);
+    if (isSujet && avancement(t)) td.appendChild(zoneEtapes(t));
     tr.appendChild(td);
   });
 
@@ -482,6 +503,46 @@ function rowFor(t, i) {
   tdT.appendChild(tools);
   tr.appendChild(tdT);
   return tr;
+}
+
+/* Étapes dans la liste : la jauge déplie les cases à cocher, sans ouvrir la fiche */
+const etapesOuvertes = new Set();
+function zoneEtapes(t) {
+  const zone = el("div", { class:"etp-zone" });
+  const rendre = () => {
+    zone.innerHTML = "";
+    const ouvert = etapesOuvertes.has(t.id);
+    const bt = el("button", { type:"button", class:"etp-btn", "aria-expanded":String(ouvert), title: ouvert ? "Replier les étapes" : "Voir les étapes" });
+    bt.append(pastilleEtapes(t), el("span", { class:"etp-fl", "aria-hidden":"true" }, ouvert ? "▴" : "▾"));
+    bt.addEventListener("click", () => {
+      if (ouvert) etapesOuvertes.delete(t.id); else etapesOuvertes.add(t.id);
+      rendre(); $(".etp-btn", zone).focus();
+    });
+    zone.appendChild(bt);
+    if (!ouvert) return;
+    const ul = el("ul", { class:"etp-vite" });
+    (t.etapes || []).forEach((e, i) => {
+      const li = el("li");
+      li.appendChild(caseEtape(t, e, () => { rendre(); const c = $$("input", zone)[i]; if (c) c.focus(); }));
+      ul.appendChild(li);
+    });
+    zone.appendChild(ul);
+  };
+  rendre();
+  return zone;
+}
+function caseEtape(t, e, apres) {
+  const l = el("label", { class:"etp-case" + (e.fait ? " is-fait" : "") });
+  const ck = el("input", { type:"checkbox" });
+  ck.checked = !!e.fait;
+  ck.addEventListener("change", () => {
+    /* On relit l'étape : une synchro a pu remplacer la liste entre-temps. */
+    const x = (t.etapes || []).find(y => y.id === e.id);
+    if (x) { x.fait = ck.checked; touch(t); save(); queueSync(); }
+    apres();
+  });
+  l.append(ck, el("span", {}, e.titre));
+  return l;
 }
 
 /* Rendu texte d'une cellule, selon le type de colonne */
@@ -627,6 +688,7 @@ function openEditorFor(id, key) {
   input.value = task[key] || "";
 
   cellEl.replaceWith(input);
+  if (key === "collaboration") { input.id = "cell-collab"; input.after(proposerCollaborations(input, id)); }
   input.focus();
   if (input.select && col.type !== "date") input.select();
 
@@ -1048,6 +1110,23 @@ function sheetField(t, c, half) {
     wrap.appendChild(line);
   } else wrap.appendChild(f);
 
+  /* Même nom écrit autrement : on le signale, sans corriger d'office */
+  let majVariante = null;
+  if (c.key === "collaboration") {
+    wrap.appendChild(proposerCollaborations(f, t.id));
+    const connues = collaborationsConnues(t.id);
+    const v = el("button", { type:"button", class:"link-btn variante", hidden:"" });
+    v.addEventListener("click", () => { f.value = v.dataset.nom; f.dispatchEvent(new Event("input")); f.focus(); });
+    majVariante = () => {
+      const saisi = f.value.trim();
+      const x = saisi && connues.find(k => k.cle === sansAccent(saisi) && k.nom !== saisi);
+      v.hidden = !x;
+      if (x) { v.dataset.nom = x.nom; v.textContent = "Déjà écrit « " + x.nom + " » ailleurs : utiliser ce nom"; }
+    };
+    majVariante();
+    wrap.appendChild(v);
+  }
+
   const majBadge = () => {
     if (!badge) return;
     const r = relOf(f.value);
@@ -1059,6 +1138,7 @@ function sheetField(t, c, half) {
     t[c.key] = f.value;
     touch(t); save(); queueSync();
     if (c.key === "sujet") $("#sheet-title").textContent = f.value || "Nouvelle tâche";
+    if (majVariante) majVariante();
     if (majSimilaires && (c.key === "sujet" || c.key === "collaboration")) majSimilaires();
     majBadge();
   });
@@ -1620,6 +1700,7 @@ function buildPrint(mode, opts) {
   if (mode === "synthese") return buildPrintSynth(area, o);
   if (mode === "bord") return buildPrintBoard(o);
   if (mode === "fiche") return buildPrintFiche(o.tache, o);
+  if (mode === "jour") return buildPrintJour(o);
   if (mode === "calendrier") return buildPrintCalendrier(o);
   if (mode === "frise") return buildPrintFrise(o);
   return buildPrintListe(area, mode, o);
@@ -1791,6 +1872,31 @@ function buildPrintSynth(area, opts) {
     const t = data.tasks.find(x => x.id === slot.dataset.rexcap);
     return t ? PJ().rexCaptures.affichage(t, { impression:true }).then(b => slot.appendChild(b)) : null;
   })).then(() => fitToPage(area, { portrait:true, fit:o.unePage }), () => fitToPage(area, { portrait:true, fit:o.unePage }));
+}
+
+/* ── Aujourd'hui (A4 portrait) ── */
+function buildPrintJour(opts) {
+  const o = { filtres:true, lignes:true, ...(opts || {}) };
+  const area = $("#print-area");
+  const j = duJour(o.filtres ? filteredActives() : sortList(actives()));
+  const f = o.filtres ? filtresTexte() : [];
+  const tache = t => {
+    const e = prochaineEtape(t), a = avancement(t);
+    return `<div class="pd-jour"><span class="pd-box"></span><div><b>${esc(t.sujet || "Sans sujet")}</b> ${P.statut(t)} ${P.rel(t.echeance)}${t.collaboration ? ` <small>${esc(t.collaboration)}</small>` : ""}${
+      e ? `<p><span class="pd-box"></span>${esc(e.titre)} <small>étape ${t.etapes.indexOf(e) + 1} sur ${a.sur}</small></p>` : (t.action || "").trim() ? `<p>${esc(t.action)}</p>` : ""}</div></div>`;
+  };
+  const jalon = ({ t, j }) => `<div class="pd-jour"><span class="pd-box${j.fait ? " is-done" : ""}"></span><div><b>${esc(j.titre)}</b> <small>${esc(t.sujet || "Sans sujet")}${t.collaboration ? " · " + esc(t.collaboration) : ""}</small></div></div>`;
+  const sec = (titre, l, fn) => l.length ? `<section class="pd-jsec"><h3>${titre}<em>${l.length}</em></h3>${l.map(fn).join("")}</section>` : "";
+  const rien = !j.retards.length && !j.auj.length && !j.jalons.length;
+  area.innerHTML = `<div class="pd">` +
+    P.head(dateLongue(todayISO()).replace(/^./, c => c.toUpperCase()),
+      [P.s(j.auj.length, "échéance"), P.s(j.jalons.length, "jalon"), j.retards.length ? `<b class="pd-late">${j.retards.length} en retard</b>` : "", f.length ? "filtres : " + esc(f.join(", ")) : ""].filter(Boolean).join(" · ")) +
+    sec("En retard", j.retards, tache) + sec("À rendre aujourd'hui", j.auj, tache) + sec("Jalons du jour", j.jalons, jalon) +
+    (rien ? `<p class="pd-muted">Rien de prévu aujourd'hui.</p>` + sec("Ensuite", j.suite, x => x.j ? `<div class="pd-jour"><span class="pd-date">${esc(frDate(x.date))}</span><div><b>${esc(x.j.titre)}</b> <small>jalon de ${esc(x.t.sujet || "Sans sujet")}</small></div></div>`
+      : `<div class="pd-jour"><span class="pd-date">${esc(frDate(x.date))}</span><div><b>${esc(x.t.sujet || "Sans sujet")}</b></div></div>`) : "") +
+    (o.lignes ? `<section class="pd-jsec"><h3>Notes</h3>${P.lignes(8)}</section>` : "") +
+    P.foot("Aujourd'hui · " + frDate(todayISO())) + `</div>`;
+  fitToPage(area, { portrait:true });
 }
 
 /* ── Calendrier du mois (A4 paysage) ── */
@@ -3274,6 +3380,8 @@ function renderSynth() {
 const EXPORT_DOCS = [
   { k:"liste", title:"Liste des tâches", desc:"Le tableau, groupé par statut", fmts:["pdf", "csv"], land:true,
     ico:'<rect x="3" y="4" width="18" height="16"/><path d="M3 9h18M7 13h10M7 16.5h7"/>' },
+  { k:"jour",  title:"Aujourd'hui", desc:"Retards, échéances et jalons du jour", fmts:["pdf"], land:false,
+    ico:'<rect x="5" y="3" width="14" height="18"/><path d="M8 8l1.5 1.5L12 7M14 8.5h2.5M8 14l1.5 1.5L12 13M14 14.5h2.5"/>' },
   { k:"cal",   title:"Calendrier du mois", desc:"Les échéances d'un mois, à afficher ou à emporter", fmts:["pdf"], land:true,
     ico:'<rect x="3" y="5" width="18" height="16"/><path d="M3 10h18M8 3v4M16 3v4M7 14h3M14 14h3M7 17.5h3"/>' },
   { k:"frise", title:"Frise chronologique", desc:"Le planning des tâches, de la création à l'échéance", fmts:["pdf"], land:true,
@@ -3290,6 +3398,7 @@ const EXPORT_DOCS = [
 const exp = {
   doc:"liste", fmt:"pdf", tache:null,
   liste:{ filtres:true, grouper:true, notes:true, blancs:true, unePage:true },
+  jour:{ filtres:true, lignes:true },
   cal:{ mois:null, filtres:true, jalons:true, archives:false, sansDate:true },
   frise:{ periode:"auto", filtres:true, grouper:true, jalons:true, charge:true, archives:false },
   bord:{ prochaines:true, points:false },
@@ -3318,7 +3427,7 @@ function docParDefaut() {
   if (view === "bord") return "bord";
   if (view === "archives") return "synth";
   const v = data.settings.vue || "liste";
-  return v === "calendrier" ? "cal" : v === "frise" ? "frise" : "liste";
+  return v === "jour" ? "jour" : v === "calendrier" ? "cal" : v === "frise" ? "frise" : "liste";
 }
 
 function renderExport() {
@@ -3407,6 +3516,10 @@ function renderExport() {
       chk("blancs", "Lignes vides pour compléter à la main", "Autant que la page le permet");
       chk("unePage", "Tenir sur une seule page", "Le texte est réduit si besoin");
     }
+  } else if (cur.k === "jour") {
+    titre("Contenu");
+    chk("filtres", "Appliquer les filtres actifs", f.length ? f.join(", ") : "Aucun filtre en cours");
+    chk("lignes", "Zone de notes", "Des lignes à remplir à la main en bas de page");
   } else if (cur.k === "cal") {
     const base = new Date();
     const moisOpts = [];
@@ -3487,6 +3600,8 @@ function renderExport() {
     if (cur.k === "liste") {
       const n = exp.liste.filtres ? filteredActives().length : actives().length;
       info = exp.fmt === "csv" ? `Fichier .csv · ${P.s(exp.liste.filtres ? n : live().length, "ligne")}` : `A4 paysage · ${P.s(n, "ligne")}` + (exp.liste.unePage ? " · 1 page" : "");
+    } else if (cur.k === "jour") {
+      info = "A4 portrait · " + dateLongue(todayISO()) + " · 1 page";
     } else if (cur.k === "cal") {
       const [yy, mm] = exp.cal.mois.split("-").map(Number);
       info = "A4 paysage · " + MOIS[mm - 1] + " " + yy + " · 1 page";
@@ -3524,6 +3639,14 @@ function apercuDoc(k) {
     else for (let i = 0; i < Math.min(list.length, MAX); i++, rows++) corps += ligne(55 + (i * 17) % 40, true);
     if (o.blancs) for (let i = rows; i < MAX; i++) corps += `<div class="pv-row pv-blank"><i class="pv-ck"></i></div>`;
     if (o.notes && notes().length) corps += `<div class="pv-notes"></div>`;
+  } else if (k === "jour") {
+    const j = duJour(exp.jour.filtres ? filteredActives() : actives());
+    [["#FF7900", j.retards.length], ["#FFD200", j.auj.length], ["#000000", j.jalons.length]].forEach(([c, n]) => {
+      if (!n) return;
+      corps += `<div class="pv-grp"><i style="background:${c}"></i><span></span></div>`;
+      for (let i = 0; i < Math.min(n, 4); i++) corps += ligne(55 + (i * 17) % 40, true);
+    });
+    if (exp.jour.lignes) for (let i = 0; i < 4; i++) corps += `<div class="pv-row pv-blank"></div>`;
   } else if (k === "cal") {
     const [y, m] = exp.cal.mois.split("-").map(Number);
     const dec = (new Date(y, m - 1, 1).getDay() + 6) % 7;
@@ -3582,6 +3705,7 @@ function runExport() {
   if (d === "sauv") { exportSauvegarde(exp.sauv); closeExport(); return; }
   closeExport();
   if (d === "liste") doPrint("taches", exp.liste);
+  else if (d === "jour") doPrint("jour", exp.jour);
   else if (d === "cal") doPrint("calendrier", { ...exp.cal });
   else if (d === "frise") doPrint("frise", { ...exp.frise });
   else if (d === "bord") doPrint("bord", exp.bord);
@@ -4489,8 +4613,108 @@ function wireFrise() {
   });
 }
 
+/* ============================================================
+   Vue « Aujourd'hui » — retards, échéances et jalons du jour
+   ============================================================ */
+const prochaineEtape = t => (t.etapes || []).find(e => !e.fait) || null;
+function duJour(liste) {
+  const today = todayISO();
+  const parDate = (a, b) => a.echeance.localeCompare(b.echeance);
+  const jalons = liste.flatMap(t => jalonsDe(t).map(j => ({ t, j, date:j.date })));
+  return {
+    retards: liste.filter(t => t.echeance && t.echeance < today).sort(parDate),
+    auj: liste.filter(t => t.echeance === today),
+    jalons: jalons.filter(x => x.date === today),
+    /* Ce qui vient ensuite, quand la journée est libre */
+    suite: liste.filter(t => t.echeance > today).map(t => ({ t, date:t.echeance }))
+      .concat(jalons.filter(x => x.date > today && !x.j.fait))
+      .sort((a, b) => a.date.localeCompare(b.date)).slice(0, 4)
+  };
+}
+function renderJour() {
+  const box = $("#jour-board");
+  const j = duJour(filteredActives());
+  $("#empty-taches").hidden = true;
+  box.innerHTML = "";
+  const tete = el("div");
+  tete.append(el("h2", { class:"jour-titre" }, dateLongue(todayISO()).replace(/^./, c => c.toUpperCase())),
+    el("p", { class:"psub" }, [P.s(j.auj.length, "échéance"), P.s(j.jalons.length, "jalon"), j.retards.length + " en retard"].join(" · ")));
+  box.appendChild(tete);
+
+  const section = (titre, liste, ligne, cls) => {
+    if (!liste.length) return;
+    const s = el("section", { class:"panel jour-sec " + cls });
+    const h = el("h3", { class:"ptitle" }, titre + " ");
+    h.appendChild(el("span", { class:"jour-n" }, String(liste.length)));
+    const ul = el("ul", { class:"jour-list" });
+    liste.forEach(x => ul.appendChild(ligne(x)));
+    s.append(h, ul);
+    box.appendChild(s);
+  };
+  section("En retard", j.retards, ligneJour, "is-late");
+  section("À rendre aujourd'hui", j.auj, ligneJour, "is-today");
+  section("Jalons du jour", j.jalons, ({ t, j }) => {
+    const li = el("li", { class:"jour-l" + (j.fait ? " is-fait" : ""), "data-id":t.id });
+    const ck = el("input", { type:"checkbox", "aria-label":`Jalon « ${j.titre} » atteint`, title:"Jalon atteint" });
+    ck.checked = !!j.fait;
+    ck.addEventListener("change", () => {
+      const x = (t.jalons || []).find(y => y.id === j.id);
+      if (x) { x.fait = ck.checked; touch(t); save(); queueSync(); }
+      renderJour();
+    });
+    const c = el("div", { class:"jour-c" });
+    c.append(el("button", { type:"button", class:"jour-s", "data-open":t.id }, j.titre),
+             el("span", { class:"jour-m" }, [t.sujet || "Sans sujet", t.collaboration].filter(Boolean).join(" · ")));
+    li.append(ck, c);
+    return li;
+  }, "is-jalons");
+
+  if (!j.retards.length && !j.auj.length && !j.jalons.length) {
+    box.appendChild(el("p", { class:"jour-vide" }, filtresTexte().length ? "Rien pour aujourd'hui avec ces filtres." : "Rien pour aujourd'hui. La journée est à vous."));
+    section("Ensuite", j.suite, x => {
+      const li = el("li", { class:"jour-l" });
+      const c = el("div", { class:"jour-c" });
+      c.append(el("button", { type:"button", class:"jour-s", "data-open":x.t.id }, x.j ? x.j.titre : x.t.sujet || "Sans sujet"),
+               el("span", { class:"jour-m" }, [x.j ? "Jalon de « " + (x.t.sujet || "Sans sujet") + " »" : x.t.collaboration, frDate(x.date)].filter(Boolean).join(" · ")));
+      li.append(c, el("span", { class:relOf(x.date).cls }, relOf(x.date).label));
+      return li;
+    }, "");
+  }
+}
+function ligneJour(t) {
+  const li = el("li", { class:"jour-l", "data-id":t.id });
+  const ck = el("button", { type:"button", class:"check-box", "data-fin":t.id, title:"Archiver la tâche", "aria-label":"Archiver « " + (t.sujet || "cette tâche") + " »" });
+  const c = el("div", { class:"jour-c" });
+  const m = el("div", { class:"jour-m" });
+  m.append(el("span", { class:"statut-badge badge-" + (t.statut || "en-cours") }, STATUTS[t.statut || "en-cours"].label));
+  if (t.collaboration) m.append(el("span", {}, t.collaboration));
+  (t.tags || []).forEach(tg => m.appendChild(el("span", { class:tagCls(tg) }, tg)));
+  const etp = pastilleEtapes(t);
+  if (etp) m.appendChild(etp);
+  c.append(el("button", { type:"button", class:"jour-s", "data-open":t.id }, t.sujet || "Sans sujet"), m);
+  const e = prochaineEtape(t);
+  if (e) {
+    const p = el("div", { class:"jour-etape" });
+    p.append(el("span", { class:"ml" }, "Prochaine étape"), caseEtape(t, e, () => {
+      renderJour();
+      const s = $(`.jour-l[data-id="${t.id}"] .jour-etape input`);
+      if (s) s.focus();
+    }));
+    c.appendChild(p);
+  } else if ((t.action || "").trim()) c.appendChild(el("p", { class:"jour-a" }, t.action));
+  li.append(ck, c, el("span", { class:relOf(t.echeance).cls }, relOf(t.echeance).label));
+  return li;
+}
+function wireJour() {
+  $("#jour-board").addEventListener("click", e => {
+    const f = e.target.closest("[data-fin]"), o = e.target.closest("[data-open]");
+    if (f) archiveTask(f.dataset.fin, f);
+    else if (o) openSheet(o.dataset.open);
+  });
+}
+
 function setVue(v) {
-  if (!["liste", "calendrier", "frise"].includes(v)) v = "liste";
+  if (!["jour", "liste", "calendrier", "frise"].includes(v)) v = "liste";
   data.settings.vue = v; save();
   majBoutonsVue();
   renderView();
@@ -4521,7 +4745,8 @@ function setView(v) {
 /* Rend la vue des tâches : liste, calendrier ou frise selon le mode actif. */
 function renderView() {
   const v = data.settings.vue || "liste";
-  if (v === "calendrier") { renderCalendrier(); refreshCounters(); }
+  if (v === "jour") { renderJour(); refreshCounters(); }
+  else if (v === "calendrier") { renderCalendrier(); refreshCounters(); }
   else if (v === "frise") { renderFrise(); refreshCounters(); }
   else renderTable();
 }
@@ -4564,8 +4789,9 @@ function wire() {
   });
   $("#f-tag-arch").addEventListener("change", e => { filters.tagArch = e.target.value; renderArchives(); refreshCounters(); });
   /* Liste / calendrier / frise */
-  ["liste", "calendrier", "frise"].forEach(v => $("#view-" + v).addEventListener("click", () => setVue(v)));
+  ["jour", "liste", "calendrier", "frise"].forEach(v => $("#view-" + v).addEventListener("click", () => setVue(v)));
   wireCalendrier();
+  wireJour();
   wireFrise();
   $("#q-arch").addEventListener("input", e => { filters.qArch = e.target.value; renderArchives(); });
   $("#f-collab-arch").addEventListener("change", e => { filters.collabArch = e.target.value; renderArchives(); });
@@ -4846,7 +5072,7 @@ function boot() {
   document.body.classList.toggle("is-dense", data.settings.dense);
   /* Le Kanban n'existe plus : on revient à la liste. */
   if ("kanban" in data.settings) { delete data.settings.kanban; save(); }
-  if (!["liste", "calendrier", "frise"].includes(data.settings.vue)) data.settings.vue = "liste";
+  if (!["jour", "liste", "calendrier", "frise"].includes(data.settings.vue)) data.settings.vue = "liste";
   applyTheme();
   /* Refonte 2026 : la liste ne garde que l'essentiel, une seule fois.
      Le statut est porté par les groupes, la date de création s'affiche sous le sujet ;
@@ -4901,7 +5127,7 @@ function boot() {
   setInterval(() => { if (data.sync.enabled && !document.hidden) syncNow(true); }, 300000);
 
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) { refreshCounters(); checkReminders(); if (data.sync.enabled) syncNow(true); }
+    if (!document.hidden) { refreshCounters(); if (data.settings.vue === "jour") renderJour(); checkReminders(); if (data.sync.enabled) syncNow(true); }
   });
   window.addEventListener("online",  () => { if (data.sync.enabled) { syncNow(true); configurerCaptures(); } });
   window.addEventListener("offline", () => setSyncState("offline"));

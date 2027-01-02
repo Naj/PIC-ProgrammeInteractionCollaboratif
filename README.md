@@ -7,6 +7,17 @@ des fichiers statiques déposés à la racine, prêts pour Cloudflare Pages.
 
 ---
 
+## Nouveautés — vue « Aujourd'hui », étapes dans la liste, collaborations (janvier 2027, v25)
+
+- **Aujourd'hui** : une vue à côté de *Liste*, avec les retards, les échéances et les jalons du jour. On y termine une tâche,
+  on y coche un jalon ou la prochaine étape. Journée libre : la vue montre ce qui vient ensuite. Les filtres s'appliquent.
+  Elle s'imprime sur une page A4 portrait (`Ctrl+P`), avec une zone de notes en option.
+- **Étapes dans la liste** : un clic sur la jauge déplie les étapes, à cocher sans ouvrir la fiche.
+- **Collaborations** : les noms déjà utilisés sont proposés à la saisie, dans la fiche et dans la liste. Si le même nom existe
+  avec une autre graphie (« Laurence » et « laurence »), la fiche propose de la reprendre, sans rien corriger d'office.
+
+Fichiers modifiés : `app.js`, `index.html`, `styles.css`, `sw.js` (cache v25), `README.md`. Aucune donnée à migrer.
+
 ## Nouveautés — écran allégé (janvier 2027, v24)
 
 - **Filtres sur une seule ligne** dès 1080 px de large, pour remonter la liste.

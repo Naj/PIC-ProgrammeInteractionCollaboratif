@@ -79,6 +79,7 @@
       </select>
       <div class="spacer"></div>
       <div class="seg-group" role="group" aria-label="Affichage">
+        <button class="seg" id="view-jour" data-vue="jour" aria-pressed="false">Aujourd'hui</button>
         <button class="seg is-on" id="view-liste" data-vue="liste" aria-pressed="true">Liste</button>
         <button class="seg" id="view-calendrier" data-vue="calendrier" aria-pressed="false">Calendrier</button>
         <button class="seg" id="view-frise" data-vue="frise" aria-pressed="false">Frise</button>
@@ -94,6 +95,7 @@
       </table>
     </div>
 
+    <div class="jour-wrap" id="jour-board"></div>
     <div class="cal-wrap" id="cal-board"></div>
     <div class="frise-wrap" id="frise-board"></div>
     <div class="empty" id="empty-taches" hidden>
