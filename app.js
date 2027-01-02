@@ -435,6 +435,9 @@ function appliquerAction(e, sens) {
 }
 function nomAction(e) {
   const l = [...e.chg], arch = l.find(([, c]) => c.champs.archived);
+  const lot = k => l.filter(([, c]) => !c.nouveau && c.champs[k] && c.champs[k].apres).length;
+  if (lot("archived") > 1) return `archivage de ${lot("archived")} tâches`;
+  if (lot("deleted") > 1) return `suppression de ${lot("deleted")} éléments`;
   if (l.length > 1 && !arch) return `modification de ${l.length} éléments`;
   const [id, c] = arch || l[0], t = data.tasks.find(x => x.id === id), nom = (t && nomElement(t)) || "Sans sujet";
   const quoi = c.nouveau ? "création" : c.champs.deleted ? (c.champs.deleted.apres ? "suppression" : "rétablissement")
@@ -707,7 +710,7 @@ function renderBarreSelection() {
   $("#sel-n").textContent = n ? `${P.s(n, "tâche")} ${n > 1 ? "sélectionnées" : "sélectionnée"}` : "Cochez des tâches";
   $("#sel-tout").textContent = n && n === tout ? "Tout décocher" : `Tout cocher (${tout})`;
   $("#sel-tout").hidden = !tout;
-  $("#sel-actions").disabled = !n;
+  ["#sel-actions", "#sel-archiver", "#sel-supprimer"].forEach(x => { $(x).disabled = !n; });
   const st = $("#sel-statut");
   if (st.options.length < 2) STATUT_ORDER.forEach(k => st.appendChild(el("option", { value:k }, STATUTS[k].label)));
   st.value = "";
@@ -715,20 +718,24 @@ function renderBarreSelection() {
   const dl = $("#sel-tags");
   dl.textContent = "";
   [...new Set(live().flatMap(t => t.tags || []))].sort((a, b) => a.localeCompare(b, "fr")).forEach(tg => dl.appendChild(el("option", { value:tg })));
+  const dc = $("#sel-collabs");
+  dc.textContent = "";
+  collaborationsConnues().forEach(c => dc.appendChild(el("option", { value:c.nom })));
   document.body.style.setProperty("--sel-h", bar.offsetHeight + "px");      // les messages et la fin de page passent au-dessus
 }
 /* modifier(t) rend true si la tâche change. Un seul message, une seule annulation pour tout le lot. */
 function modifierSelection(modifier, dire, seconde) {
-  const l = selectionnees().filter(t => modifier(t) && (touch(t), true));
+  const l = selectionnees().filter(t => modifier(t) !== false && (touch(t), true));
   if (!l.length) { toast("Rien à changer : c'est déjà le cas.", "ok"); renderBarreSelection(); return; }
-  save(); queueSync(); renderTable(); renderBoard();
+  save(); queueSync(); renderTable(); renderArchives(); renderBoard();
   const e = aAnnuler[aAnnuler.length - 1];
-  toast(`${P.s(l.length, "tâche")} : ${dire}.`, "ok", "Annuler", () => {
+  toast(`${P.s(l.length, "tâche")} : ${typeof dire === "function" ? dire(l) : dire}.`, "ok", "Annuler", () => {
     const i = aAnnuler.indexOf(e);
     if (i < 0) return;
     aAnnuler.push(aAnnuler.splice(i, 1)[0]);
     annulerAction(false);
   }, seconde && seconde(l));
+  return l;
 }
 function wireSelection() {
   window.addEventListener("resize", () => { if (selection) renderBarreSelection(); });
@@ -766,6 +773,33 @@ function wireSelection() {
     }, `${tags.length > 1 ? "tags" : "tag"} « ${tags.join(" », « ")} » ${tags.length > 1 ? "ajoutés" : "ajouté"}`);
     $("#sel-tag-plus").value = "";
   };
+  const confier = () => {
+    const v = $("#sel-collab").value.trim();
+    if (!v) { $("#sel-collab").focus(); return; }
+    const connue = collaborationsConnues().find(c => c.cle === sansAccent(v)), nom = connue ? connue.nom : v;      // même personne, même écriture
+    modifierSelection(t => { if ((t.collaboration || "") === nom) return false; t.collaboration = nom; }, `collaboration « ${nom} »`);
+    $("#sel-collab").value = "";
+  };
+  $("#sel-collab-ok").addEventListener("click", confier);
+  $("#sel-collab").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); confier(); } });
+  $("#sel-archiver").addEventListener("click", e => {
+    let suites = 0;
+    burst(e.currentTarget.getBoundingClientRect()); ding();
+    const l = modifierSelection(t => { if (clore(t)) suites++; },
+      l => `${l.length > 1 ? "archivées" : "archivée"}${suites ? `, ${suites} ${suites > 1 ? "replanifiées" : "replanifiée"}` : ""}`,
+      l => { const n = l.filter(t => !(t.rex || "").trim()).length; return n ? [`Écrire ${n > 1 ? `les ${n} REX` : "le REX"}`, () => setView("archives")] : null; });
+    if (l) l.some(proposerCloture);
+  });
+  $("#sel-supprimer").addEventListener("click", () => {
+    const n = selectionnees().length;
+    if (!confirm(`Supprimer ${P.s(n, "tâche")} ? ${n > 1 ? "Elles restent" : "Elle reste"} 120 jours dans la corbeille, dans les Réglages.`)) return;
+    modifierSelection(t => { t.deleted = true; t.deletedAt = new Date().toISOString(); }, n > 1 ? "supprimées" : "supprimée");
+  });
+  $("#sel-plus").addEventListener("click", e => {
+    const on = $("#sel-barre").classList.toggle("is-plus");
+    e.currentTarget.setAttribute("aria-expanded", String(on));
+    renderBarreSelection();
+  });
   $("#sel-date-ok").addEventListener("click", fixer);
   $("#sel-tag-ok").addEventListener("click", ajouter);
   $("#sel-date").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); fixer(); } });
@@ -1363,6 +1397,25 @@ function duplicateTask(id) {
   }
 }
 
+/* Archive la tâche et rend la prochaine occurrence d'une tâche récurrente, sinon null */
+function clore(t) {
+  t.archived = true;
+  t.archivedAt = new Date().toISOString();
+  touch(t);
+  if (!t.recurrence || !t.recurrence.freq) return null;
+  const next = { ...t, id:uid(), archived:false, archivedAt:undefined,
+                 rex:"", score:null, comments:[], linkedTo:[], issueDe:undefined,
+                 liens:copierLiens(t.liens), captures:[], etapes:copierEtapes(t), notifiedFor:undefined, reports:0,
+                 createdAt:new Date().toISOString(), updatedAt:new Date().toISOString() };
+  const base = t.echeance || todayISO();
+  const suivante = echeanceSuivante(base, t.recurrence);
+  next.echeance = suivante.iso;
+  next.jalons = copierJalons(t, ecartJours(base, suivante.iso));   // les jalons suivent la nouvelle échéance
+  next.date = todayISO();
+  next.recurrence = { ...t.recurrence, count:(t.recurrence.count||0) + 1, jour:suivante.jour };
+  data.tasks.unshift(next);
+  return next;
+}
 function archiveTask(id, sourceEl, depuis) {
   /* depuis : position du bouton quand l'archivage part d'une fiche déjà refermée */
   const t = data.tasks.find(x => x.id === id);
@@ -1372,28 +1425,9 @@ function archiveTask(id, sourceEl, depuis) {
   ding();
   const tr = $(`tr[data-id="${id}"]`);
   const finish = () => {
-    let suite = null;          // prochaine occurrence d'une tâche récurrente
-    t.archived = true;
-    t.archivedAt = new Date().toISOString();
-    touch(t);
-
-  // Récurrence
-  if (t.recurrence && t.recurrence.freq) {
-    const next = { ...t, id:uid(), archived:false, archivedAt:undefined,
-                   rex:"", score:null, comments:[], linkedTo:[], issueDe:undefined,
-                   liens:copierLiens(t.liens), captures:[], etapes:copierEtapes(t), notifiedFor:undefined, reports:0,
-                   createdAt:new Date().toISOString(), updatedAt:new Date().toISOString() };
-    const base = t.echeance || todayISO();
-    const suivante = echeanceSuivante(base, t.recurrence);
-    next.echeance = suivante.iso;
-    next.jalons = copierJalons(t, ecartJours(base, suivante.iso));   // les jalons suivent la nouvelle échéance
-    next.date = todayISO();
-    next.recurrence = { ...t.recurrence, count:(t.recurrence.count||0) + 1, jour:suivante.jour };
-    suite = { id:next.id, le:next.updatedAt };
-    data.tasks.unshift(next);
-    toast(`Tâche récurrente replanifiée au ${frDate(next.echeance)}.`, "ok");
-  }
-
+    const next = clore(t);
+    const suite = next && { id:next.id, le:next.updatedAt };
+    if (next) toast(`Tâche récurrente replanifiée au ${frDate(next.echeance)}.`, "ok");
     save(); queueSync();
     renderTable(); renderArchives(); renderBoard();
     const action = lastUndo = { type:"archive", id, suite };
@@ -1434,13 +1468,14 @@ function fermerRex(remplace) {
 }
 /* Dernière tâche liée terminée : on propose de clore la tâche d'origine, avec son REX */
 function proposerCloture(t) {
-  if (!t.archived || t.deleted) return;
+  if (!t.archived || t.deleted) return false;
   const p = actives().find(x => (x.linkedTo || []).includes(t.id) && !etapesRestantes(x).length &&
     (l => l.includes(t) && l.every(y => y.archived))(tachesIssues(x)));
   if (p) toast(`Toutes les tâches issues de « ${p.sujet || "la tâche d'origine"} » sont terminées.`, "ok", "La clore", () => {
     const c = data.tasks.find(x => x.id === p.id);
     if (c && !c.archived && !c.deleted) archiveTask(c.id);
   });
+  return !!p;
 }
 function proposerRex(t, action, attente) {
   fermerRex(true);
@@ -2337,6 +2372,7 @@ function buildPrint(mode, opts) {
   if (mode === "fiche") return buildPrintFiche(o.tache, o);
   if (mode === "jour") return buildPrintJour(o);
   if (mode === "semaine") return buildPrintSemaine(o);
+  if (mode === "annee") return buildPrintAnnee(o);
   if (mode === "calendrier") return buildPrintCalendrier(o);
   if (mode === "frise") return buildPrintFrise(o);
   return buildPrintListe(area, mode, o);
@@ -2553,6 +2589,73 @@ function buildPrintSemaine(opts) {
 }
 
 /* ── Aujourd'hui (A4 portrait) ── */
+/* Bilan d'une année civile, avec l'année d'avant pour comparer */
+function bilanAnnee(annee) {
+  const a = String(annee), dans = d => String(d || "").slice(0, 4) === a, mois = d => Number(d.slice(5, 7)) - 1;
+  const closes = archived().filter(t => dans(jourClos(t))), creees = live().filter(t => dans(debutTache(t)));
+  const datees = closes.filter(t => t.echeance), delais = closes.map(leadTime).filter(v => v !== null);
+  const parMois = MONTHS.map(() => ({ creees:0, closes:0 }));
+  creees.forEach(t => parMois[mois(debutTache(t))].creees++);
+  closes.forEach(t => parMois[mois(jourClos(t))].closes++);
+  const compter = noms => {
+    const m = new Map();
+    closes.forEach(t => noms(t).forEach(v => { const k = sansAccent(v), x = m.get(k) || { nom:v, n:0 }; x.n++; m.set(k, x); }));
+    return [...m.values()].sort((x, y) => y.n - x.n || x.nom.localeCompare(y.nom, "fr"));
+  };
+  return {
+    annee:Number(a), closes, parMois,
+    creees:creees.length,
+    rex:closes.filter(t => (t.rex || "").trim()).sort((x, y) => (y.score || 0) - (x.score || 0) || jourClos(x).localeCompare(jourClos(y))),
+    datees:datees.length, aLheure:datees.filter(t => jourClos(t) <= t.echeance).length,
+    delai:delais.length ? Math.round(delais.reduce((n, v) => n + v, 0) / delais.length) : null,
+    jalons:live().flatMap(jalonsDe).filter(j => j.fait && dans(j.date)).length,
+    collabs:compter(t => (t.collaboration || "").trim() ? [t.collaboration.trim()] : []),
+    tags:compter(t => t.tags || [])
+  };
+}
+/* Années qui ont de la matière, la plus récente d'abord */
+function anneesBilan() {
+  const ici = Number(todayISO().slice(0, 4)), l = new Set([ici]);
+  live().forEach(t => [debutTache(t), jourClos(t)].forEach(d => { const a = Number(String(d).slice(0, 4)); if (a > 2000 && a < ici) l.add(a); }));
+  return [...l].sort((a, b) => b - a).slice(0, 6);
+}
+/* En janvier et février, on dresse plutôt le bilan de l'année qui vient de finir */
+function anneeParDefaut() {
+  const ici = Number(todayISO().slice(0, 4));
+  return String(Number(todayISO().slice(5, 7)) < 3 && bilanAnnee(ici - 1).closes.length ? ici - 1 : ici);
+}
+const REX_BILAN = 8;
+function buildPrintAnnee(opts) {
+  const o = { comparer:true, rex:true, lignes:true, ...(opts || {}) };
+  const a = Number(o.annee || anneeParDefaut()), b = bilanAnnee(a), av = bilanAnnee(a - 1), area = $("#print-area");
+  const enCours = String(a) === todayISO().slice(0, 4), comp = o.comparer && (av.closes.length || av.creees);
+  const pc = x => x.datees ? Math.round(x.aLheure / x.datees * 100) + " %" : "—", dl = x => x.delai === null ? "—" : x.delai + " j";
+  const kpis = [
+    [b.closes.length, "Tâches terminées", av.closes.length], [b.creees, "Tâches créées", av.creees],
+    [pc(b), "Terminées à l'heure", pc(av)], [dl(b), "Délai moyen", dl(av)],
+    [b.rex.length + " / " + b.closes.length, "REX écrits", av.rex.length + " / " + av.closes.length], [b.jalons, "Jalons atteints", av.jalons],
+    [b.collabs.length, "Collaborations", av.collabs.length], [b.tags.length, "Tags utilisés", av.tags.length]
+  ];
+  const max = Math.max(1, ...b.parMois.flatMap(m => [m.creees, m.closes]));
+  const col = (n, c) => `<div class="pd-vcol">${n ? `<b>${n}</b>` : ""}<i style="height:${Math.round(n / max * 85)}%;background:${c}"></i></div>`;
+  const classement = (titre, l, vide) => `<section class="pd-panel"><h3>${titre}</h3>${l.length ? l.slice(0, 6).map(x =>
+    `<div class="pd-hrow"><span>${esc(x.nom)}</span><div class="pd-track"><i style="width:${x.n / l[0].n * 100}%;background:${PCOUL.marque}"></i></div><b>${x.n}</b></div>`).join("") +
+    (l.length > 6 ? `<p class="pd-muted">et ${l.length - 6} de plus</p>` : "") : `<p class="pd-muted">${vide}</p>`}</section>`;
+  const reste = b.rex.length - REX_BILAN;
+  area.innerHTML = `<div class="pd">` + P.head("Bilan de l'année " + a, enCours ? "Du 1er janvier au " + esc(frDate(todayISO())) : "De janvier à décembre") +
+    `<div class="pd-kpis pd-k4">${kpis.map(([n, l, p]) => `<div class="pd-kpi"><b>${n}</b><span>${l}</span>${comp ? `<span class="pd-avant">${a - 1} : ${p}</span>` : ""}</div>`).join("")}</div>` +
+    `<section class="pd-panel pd-mois"><h3>Mois par mois</h3>
+       <div class="pd-vchart">${b.parMois.map(m => `<div class="pd-vduo">${col(m.creees, "#000000")}${col(m.closes, PCOUL.marque)}</div>`).join("")}</div>
+       <div class="pd-vlab">${MONTHS.map(m => `<span>${m}</span>`).join("")}</div>
+       <div class="pd-legend"><span><i style="background:#000000"></i>Créées</span><span><i style="background:${PCOUL.marque}"></i>Terminées</span></div></section>` +
+    `<div class="pd-grid2 pd-moitie">${classement("Avec qui", b.collabs, "Aucune collaboration renseignée.")}${classement("Sur quoi", b.tags, "Aucun tag sur les tâches terminées.")}</div>` +
+    (o.rex && b.rex.length ? `<section class="pd-jsec"><h3>Retours d'expérience<em>${reste > 0 ? `${REX_BILAN} sur ${b.rex.length}` : b.rex.length}</em></h3>${b.rex.slice(0, REX_BILAN).map(t =>
+      `<div class="pd-jour"><span class="pd-date">${esc(frDate(jourClos(t)).slice(0, 5))}</span><div><b>${esc(t.sujet || "Sans sujet")}</b> ${P.etoiles(t.score)}${(t.collaboration || "").trim() ? ` <small>${esc(t.collaboration)}</small>` : ""}<div class="pd-rexbox"><span>REX</span>${esc(t.rex.trim())}</div></div></div>`).join("")}${
+      reste > 0 ? `<p class="pd-muted">Les ${b.rex.length} REX sont dans la « Synthèse REX » de l'année.</p>` : ""}</section>` : "") +
+    (o.lignes ? `<section class="pd-jsec"><h3>${enCours ? "À retenir pour la suite" : "À retenir pour " + (a + 1)}</h3>${P.lignes(5)}</section>` : "") +
+    P.foot("Bilan de l'année " + a) + `</div>`;
+  fitToPage(area, { portrait:true });
+}
 function buildPrintJour(opts) {
   const o = { filtres:true, lignes:true, ...(opts || {}) };
   const area = $("#print-area");
@@ -4058,6 +4161,7 @@ function periodBounds(range) {
     return { from:mk(py, pq * 3, 1), to:mk(py, pq * 3 + 3, 0), label:`T${pq + 1} ${py}` };
   }
   if (range === "year") return { from:mk(y, 0, 1), to:mk(y, 12, 0), label:`Année ${y}` };
+  if (range === "year-prev") return { from:mk(y - 1, 0, 1), to:mk(y - 1, 12, 0), label:`Année ${y - 1}` };
   return { from:"0000-01-01", to:"9999-12-31", label:"Depuis le début" };
 }
 
@@ -4168,6 +4272,8 @@ const EXPORT_DOCS = [
     ico:'<rect x="5" y="3" width="14" height="18"/><path d="M8 8l1.5 1.5L12 7M14 8.5h2.5M8 14l1.5 1.5L12 13M14 14.5h2.5"/>' },
   { k:"semaine", title:"Bilan de la semaine", desc:"Tâches terminées, REX et échéances à venir", fmts:["pdf"], land:false,
     ico:'<rect x="5" y="3" width="14" height="18"/><path d="M8 8l1.5 1.5L12 7M14 8.5h2.5M8 13h8M8 16.5h5"/>' },
+  { k:"annee", title:"Bilan de l'année", desc:"Chiffres, mois par mois, REX marquants", fmts:["pdf"], land:false,
+    ico:'<rect x="5" y="3" width="14" height="18"/><path d="M8.5 17v-4M12 17V8M15.5 17v-6"/>' },
   { k:"cal",   title:"Calendrier du mois", desc:"Les échéances d'un mois, à afficher ou à emporter", fmts:["pdf"], land:true,
     ico:'<rect x="3" y="5" width="18" height="16"/><path d="M3 10h18M8 3v4M16 3v4M7 14h3M14 14h3M7 17.5h3"/>' },
   { k:"agenda", title:"Vers mon agenda", desc:"Échéances et jalons, pour Outlook ou Google Agenda", fmts:["ics"], land:false,
@@ -4188,6 +4294,7 @@ const exp = {
   liste:{ filtres:true, grouper:true, notes:true, blancs:true, unePage:true },
   jour:{ filtres:true, lignes:true },
   semaine:{ recul:"0", rex:true, retards:true, suite:true, lignes:true },
+  annee:{ annee:null, comparer:true, rex:true, lignes:true },
   cal:{ mois:null, filtres:true, jalons:true, archives:false, sansDate:true },
   agenda:{ filtres:true, echeances:true, jalons:true, rappel:false },
   frise:{ periode:"auto", filtres:true, grouper:true, jalons:true, charge:true, archives:false },
@@ -4200,6 +4307,7 @@ const exp = {
 function openExport(doc, tacheId) {
   if (doc) exp.doc = doc;
   if (tacheId) exp.tache = tacheId;
+  if (!exp.annee.annee) exp.annee.annee = anneeParDefaut();
   if (doc === "cal") exp.cal.mois = calMois || todayISO().slice(0, 7);
   renderExport();
   $("#export-backdrop").hidden = false;
@@ -4318,6 +4426,12 @@ function renderExport() {
     chk("retards", "Tâches en retard", "À la date d'impression");
     chk("suite", "Échéances et jalons à venir", "Jusqu'à la fin de la semaine suivante");
     chk("lignes", "Points à retenir", "Des lignes à remplir à la main en bas de page");
+  } else if (cur.k === "annee") {
+    choix("Année", anneesBilan().map(a => [String(a), a + (String(a) === todayISO().slice(0, 4) ? " · en cours" : "")]), o.annee, v => { o.annee = v; });
+    titre("Contenu");
+    chk("comparer", "Comparer à l'année d'avant", "Quand elle contient des tâches");
+    chk("rex", "Retours d'expérience", `Les ${REX_BILAN} premiers, des tâches les plus difficiles aux plus simples`);
+    chk("lignes", "À retenir", "Des lignes à remplir à la main en bas de page");
   } else if (cur.k === "cal") {
     const base = new Date();
     const moisOpts = [];
@@ -4356,7 +4470,7 @@ function renderExport() {
     if (enlisees().length) chk("enlisees", "Tâches qui s'enlisent", "Reportées au moins trois fois");
     chk("points", "Ajouter un encart « Points à remonter »", "Lignes vides pour un entretien ou une réunion");
   } else if (cur.k === "synth") {
-    choix("Période", [["q-current", "Trimestre en cours"], ["q-prev", "Trimestre précédent"], ["year", "Année en cours"], ["all", "Depuis le début"]],
+    choix("Période", [["q-current", "Trimestre en cours"], ["q-prev", "Trimestre précédent"], ["year", "Année en cours"], ["year-prev", "Année précédente"], ["all", "Depuis le début"]],
       synthRange, v => { synthRange = v; });
     titre("Contenu");
     chk("contexte", "Rappeler la tâche entière", "Objectif, action et commentaire au-dessus du REX");
@@ -4410,6 +4524,8 @@ function renderExport() {
     } else if (cur.k === "semaine") {
       const b = bilanSemaine(Number(exp.semaine.recul));
       info = `A4 portrait · ${P.s(b.closes.length, "tâche terminée")} · 1 page`;
+    } else if (cur.k === "annee") {
+      info = `A4 portrait · ${P.s(bilanAnnee(exp.annee.annee).closes.length, "tâche terminée")}`;
     } else if (cur.k === "cal") {
       const [yy, mm] = exp.cal.mois.split("-").map(Number);
       info = "A4 paysage · " + MOIS[mm - 1] + " " + yy + " · 1 page";
@@ -4467,6 +4583,11 @@ function apercuDoc(k) {
       corps += `<div class="pv-grp"><i style="background:${c}"></i><span></span></div>`;
       for (let i = 0; i < Math.min(n, 4); i++) corps += ligne(55 + (i * 17) % 40);
     });
+    if (o.lignes) for (let i = 0; i < 3; i++) corps += `<div class="pv-row pv-blank"></div>`;
+  } else if (k === "annee") {
+    const o = exp.annee, b = bilanAnnee(o.annee), max = Math.max(1, ...b.parMois.map(m => m.closes));
+    corps = `<div class="pv-kpis pv-k4">${"<i></i>".repeat(8)}</div><div class="pv-mois">${b.parMois.map(m => `<i style="height:${m.closes / max * 100}%"></i>`).join("")}</div>`;
+    if (o.rex) for (let i = 0; i < Math.min(b.rex.length, 4); i++) corps += ligne(55 + (i * 17) % 40);
     if (o.lignes) for (let i = 0; i < 3; i++) corps += `<div class="pv-row pv-blank"></div>`;
   } else if (k === "cal") {
     const [y, m] = exp.cal.mois.split("-").map(Number);
@@ -4529,6 +4650,7 @@ function runExport() {
   if (d === "liste") doPrint("taches", exp.liste);
   else if (d === "jour") doPrint("jour", exp.jour);
   else if (d === "semaine") doPrint("semaine", exp.semaine);
+  else if (d === "annee") doPrint("annee", exp.annee);
   else if (d === "cal") doPrint("calendrier", { ...exp.cal });
   else if (d === "frise") doPrint("frise", { ...exp.frise });
   else if (d === "bord") doPrint("bord", exp.bord);
@@ -6079,6 +6201,7 @@ function wire() {
   /* Synthèse REX */
   $("#btn-synth").addEventListener("click", openSynth);
   $("#btn-bilan").addEventListener("click", () => openExport("semaine"));
+  $("#btn-annee").addEventListener("click", () => openExport("annee"));
   $("#btn-print-bord").addEventListener("click", () => openExport("bord"));
 
   /* Exporter et imprimer */
