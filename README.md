@@ -7,6 +7,21 @@ des fichiers statiques déposés à la racine, prêts pour Cloudflare Pages.
 
 ---
 
+## Nouveautés — modèles, découpage, raccourcis (janvier 2027, v30)
+
+- **Modèles de tâches** : en bas d'une fiche, *Enregistrer comme modèle* garde le sujet, les textes, les tags, les étapes, les
+  jalons, les liens et les délais. Une nouvelle tâche propose ensuite *Partir d'un modèle* : les dates sont recalculées à partir
+  du jour, et rien de ce qui est déjà saisi n'est remplacé. Enregistrer de nouveau sous le même sujet met le modèle à jour.
+  Renommer, utiliser ou supprimer : *Réglages → Modèles de tâches*. Les modèles suivent la synchronisation et les sauvegardes,
+  mais pas le lien de partage. Les captures d'écran ne sont pas reprises.
+- **Découper une tâche** : dans les étapes d'une fiche ou depuis *Tâches qui s'enlisent*, chaque étape restante devient une
+  tâche liée, avec la même collaboration, les mêmes tags et la même échéance. La tâche d'origine reste, son compteur de
+  reports repart de zéro. *Annuler* remet tout en place.
+- **Raccourcis clavier** : `?` affiche la liste, aussi accessible dans *Réglages → Confort*.
+
+Fichiers modifiés : `app.js`, `index.html`, `styles.css`, `sw.js` (cache v30), `functions/api/[[path]].js` (les modèles
+n'apparaissent pas dans la vue partagée), `README.md`. Aucune donnée à migrer.
+
 ## Nouveautés — tâches qui s'enlisent, couleur synchronisée, icônes (janvier 2027, v29)
 
 - **Tâches qui s'enlisent** : le *Tableau de bord* liste les tâches actives reportées au moins trois fois, à l'écran et à

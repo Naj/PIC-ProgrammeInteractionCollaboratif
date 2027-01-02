@@ -110,7 +110,7 @@
       <p class="empty-text">Créez une tâche, ou élargissez les filtres : un sujet, une collaboration, une échéance suffisent pour commencer.</p>
       <button class="primary-btn" data-act="new-from-empty">+ Nouvelle tâche</button>
     </div>
-    <p class="hint">Cochez une tâche terminée pour l'archiver en REX · Cliquez sur un sujet pour ouvrir sa fiche, sur une autre cellule pour la modifier · <kbd>/</kbd> recherche · <kbd>N</kbd> nouvelle tâche</p>
+    <p class="hint">Cochez une tâche terminée pour l'archiver en REX · Cliquez sur un sujet pour ouvrir sa fiche, sur une autre cellule pour la modifier · <kbd>/</kbd> recherche · <kbd>N</kbd> nouvelle tâche · <kbd>?</kbd> tous les raccourcis</p>
 
     <section class="notes-box" aria-labelledby="notes-title">
       <div class="notes-head">
@@ -218,6 +218,12 @@
   </aside>
 </div>
 
+<!-- ═══ Aide des raccourcis ═══ -->
+<dialog class="aide" id="aide" aria-labelledby="aide-titre">
+  <header class="sheet-head"><h2 id="aide-titre">Raccourcis clavier</h2><button class="icon-btn" id="aide-close" aria-label="Fermer">✕</button></header>
+  <div class="aide-liste" id="aide-liste"></div>
+</dialog>
+
 <!-- ═══ Réglages ═══ -->
 <div class="sheet-backdrop" id="cfg-backdrop" hidden>
   <aside class="sheet" id="cfg" role="dialog" aria-modal="true" aria-labelledby="cfg-title">
@@ -263,6 +269,13 @@
         <label class="switch-row"><input type="checkbox" id="cfg-sound"><span>Son de validation à l'archivage</span></label>
         <label class="switch-row"><input type="checkbox" id="cfg-matin"><span>Ouvrir sur « Aujourd'hui » la première fois de la journée</span></label>
         <label class="switch-row"><input type="checkbox" id="cfg-rex"><span>Proposer d'écrire le REX quand je coche une tâche</span></label>
+        <div class="cfg-actions"><button class="ghost-btn" id="cfg-aide">Raccourcis clavier</button></div>
+        </div>
+      </details>
+      <details class="cfg-block" name="reglages" data-cfg="modeles">
+        <summary><h3>Modèles de tâches</h3><span class="cfg-etat"></span></summary>
+        <div class="cfg-corps">
+        <div class="doublons" id="modeles"></div>
         </div>
       </details>
       <details class="cfg-block" name="reglages" data-cfg="rappels">

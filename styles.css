@@ -1770,3 +1770,19 @@ body[data-vue="jour"] .table-scroll,body[data-vue="jour"] .hint,body[data-vue="j
 /* ---------- v29 : tâches qui s'enlisent ---------- */
 .panel-large{grid-column:1/-1}
 .pd-enl{margin-top:9pt}
+
+/* ---------- v30 : modèles, découpage, raccourcis ---------- */
+.bt-modele{align-self:flex-start}
+.modele-nom{border:1px solid var(--field);height:40px;padding:0 10px;background:var(--input-bg);color:var(--text);font-weight:700;width:100%}
+.etp-decouper{align-self:flex-start;margin-top:4px}
+#enlisees-list li{display:flex;align-items:center;gap:16px}
+#enlisees-list .next-row{flex:1;min-width:0}
+#enlisees-list .link-btn{flex:none;min-height:32px}
+.aide{width:min(720px,calc(100vw - 24px));max-height:calc(100dvh - 24px);padding:0;border:1px solid var(--sheet-edge);background:var(--sheet);color:var(--text);box-shadow:var(--shadow);overflow:auto}
+.aide .sheet-head h2{flex:1}
+.aide::backdrop{background:var(--overlay)}
+.aide-liste{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:20px 32px;padding:20px 24px 28px}
+.aide-liste h3{margin:0 0 8px;font-size:15px;line-height:20px;padding-bottom:4px;border-bottom:2px solid var(--brand)}
+.aide-liste dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:6px 12px;font-size:14px;line-height:20px}
+.aide-liste dt{white-space:nowrap}
+.aide-liste dd{margin:0;color:var(--text-2)}
