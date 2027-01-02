@@ -7,6 +7,18 @@ des fichiers statiques déposés à la racine, prêts pour Cloudflare Pages.
 
 ---
 
+## Nouveautés — jours fériés et congés (janvier 2027, v38)
+
+- **Jours fériés français** (calculés, sans connexion ; Alsace-Moselle en option) et **congés** saisis dans *Réglages → Jours fériés
+  et congés*. Ils apparaissent au calendrier, sur la frise, dans *Aujourd'hui* et sur les impressions.
+- **Avertissement** : une échéance posée un de ces jours est signalée dans la fiche, avec un bouton pour la mettre au jour
+  travaillé d'avant. Les messages qui annoncent une nouvelle échéance le précisent aussi, et les réglages comptent les dates
+  concernées. Aucune date n'est changée sans votre accord.
+- Les reports rapides (*Demain*, *Lundi*) et les échéances réparties d'une tâche découpée évitent ces jours.
+- Ces réglages suivent vos appareils synchronisés. Un lien de partage ne les montre pas.
+
+Fichiers modifiés : `app.js`, `index.html`, `styles.css`, `sw.js` (cache v38), `README.md`. Aucune donnée à migrer.
+
 ## Nouveautés — REX à la suite, filtre par année (janvier 2027, v37)
 
 - **REX à la suite** : une fenêtre présente les tâches sans REX l'une après l'autre, avec l'objectif, l'action, le commentaire et
