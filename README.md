@@ -7,6 +7,20 @@ des fichiers statiques déposés à la racine, prêts pour Cloudflare Pages.
 
 ---
 
+## Nouveautés — ouverture en 3D et éclats de cubes (janvier 2027)
+
+**Ouverture en 3D** — neuf cubes tombent au rythme du marimba et fusionnent en un bloc orange d'où sortent les
+lettres TAF. À la fin, le bloc remplit l'écran puis s'écarte sur l'application. Durée inchangée : 10 secondes.
+- Poste trop lent ou sans carte graphique exploitable : TAF garde automatiquement l'ouverture plate.
+- Système réglé sur « réduire les animations » : image fixe, sans 3D.
+- Si le navigateur bloque le son au départ, la musique reprend en cours de route, calée sur l'image.
+
+**Éclats de cubes** — terminer une tâche projette des cubes 3D orange, blancs et noirs depuis le bouton, dans la
+liste comme dans la fiche. Les carrés plats d'avant restent le secours des postes lents.
+
+Aucune bibliothèque ajoutée. Fichier **ajouté** : `intro-3d.js`. Modifiés : `intro.js`, `app.js`, `index.html`,
+`styles.css`, `sw.js` (cache v22), `_headers`, `README.md`.
+
 ## Correctif — bouton « Passer » de l'ouverture (janvier 2027)
 
 Le bouton **Passer** réagissait au clic mais restait invisible pendant l'ouverture animée, tout comme
@@ -424,6 +438,7 @@ ils ne fonctionnent pas en `file://`.
 index.html                    structure de l'application
 styles.css                    charte Orange, animations, responsive, feuilles d'impression
 app.js                        logique complète (données, tri, archivage, REX, synchro, synthèse)
+intro-3d.js                   logo en volume et éclats de cubes (WebGL, sans bibliothèque)
 intro.js                      ouverture animée de 10 s et sa partition Web Audio
 js/                           liens, captures d'écran, REX avant / après, sauvegarde avec images
 css/taf-pieces-jointes.css    styles des liens et captures

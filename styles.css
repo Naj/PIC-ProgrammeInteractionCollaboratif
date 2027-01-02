@@ -388,6 +388,8 @@ select.cell-editor{min-height:40px}
 /* Éclat de satisfaction */
 .burst{position:fixed;pointer-events:none;z-index:150;width:10px;height:10px}
 .burst i{position:absolute;width:8px;height:8px;display:block}
+/* Version en volume, dessinée par intro-3d.js ; les carrés plats ci-dessus restent le secours */
+.burst-3d{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:150}
 @keyframes burstOut{to{transform:translate(var(--bx),var(--by)) rotate(var(--br));opacity:0}}
 
 .hint{margin:0;font-size:13px;line-height:18px;color:var(--text-2)}
@@ -1073,6 +1075,31 @@ body.intro-open{overflow:hidden}
   @keyframes stampIn{to{opacity:1;transform:translateY(200px) scale(1)}}
   .intro-skip{right:16px;bottom:20px}
   .intro-sound{left:16px;bottom:20px}
+}
+
+
+/* ============================================================
+   Ouverture en volume : mêmes textes, logo dessiné par intro-3d.js
+   ============================================================ */
+.intro-3d{position:absolute;inset:0;width:100%;height:100%;display:block}
+.intro.is-3d .intro-stage{width:720px;max-width:none;height:460px;transform:scale(var(--k,1));flex:none}
+.intro.is-3d .intro-title{font-size:30px}
+.intro.is-3d .intro-words li{font-size:13px}
+.intro.is-3d .intro-stage{animation:stageOut .22s ease 8.55s forwards}
+@keyframes stageOut{to{opacity:0}}
+/* Le bloc orange a rempli l'écran : il s'écarte et découvre l'application */
+.intro.is-3d .intro-wipe{animation:none;transform:none;opacity:0;transform-origin:right}
+.intro.is-3d.is-reveal{background:transparent}
+.intro.is-3d.is-reveal .intro-3d,
+.intro.is-3d.is-reveal .intro-skip,
+.intro.is-3d.is-reveal .intro-sound,
+.intro.is-3d.is-reveal .intro-progress{display:none}
+.intro.is-3d.is-reveal .intro-wipe{opacity:1;animation:wipeAway .78s cubic-bezier(.7,0,.2,1) forwards}
+@keyframes wipeAway{to{transform:scaleX(0)}}
+@media(max-width:720px){
+  .intro.is-3d .intro-stage{width:min(100vw,720px)}
+  .intro.is-3d .intro-title{font-size:25px}
+  .intro.is-3d .intro-words{width:100%;box-sizing:border-box}
 }
 
 /* Vue partagée en lecture seule */
