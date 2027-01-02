@@ -1778,7 +1778,12 @@ body[data-vue="jour"] .table-scroll,body[data-vue="jour"] .hint,body[data-vue="j
 .pd-enl{margin-top:9pt}
 
 /* ---------- v30 : modèles, découpage, raccourcis ---------- */
-.bt-modele{align-self:flex-start}
+.corb{list-style:none;margin:0 0 12px;padding:0}
+.corb-l{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
+.corb-l div{flex:1;min-width:0}
+.corb-l b{display:block;font-size:14px;line-height:20px;overflow-wrap:anywhere}
+.corb-l small{font-size:12px;line-height:16px;color:var(--text-2)}
+.bt-modele,#corbeille-vider{align-self:flex-start}
 .modele-nom{border:1px solid var(--field);height:40px;padding:0 10px;background:var(--input-bg);color:var(--text);font-weight:700;width:100%}
 .etp-decouper{align-self:flex-start;margin-top:4px}
 #enlisees-list li{display:flex;align-items:center;gap:16px}

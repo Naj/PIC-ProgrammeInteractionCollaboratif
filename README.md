@@ -7,6 +7,19 @@ des fichiers statiques déposés à la racine, prêts pour Cloudflare Pages.
 
 ---
 
+## Nouveautés — corbeille, clôture, échéances réparties (janvier 2027, v32)
+
+- **Corbeille** (*Réglages → Corbeille*) : tâches, archives, notes et modèles supprimés se rétablissent pendant 120 jours,
+  captures comprises. Les suppressions faites avant cette version y figurent aussi si elles ont moins de 120 jours.
+  *Vider la corbeille* efface pour de bon, sur tous les appareils d'un même espace. *Tout effacer* ne passe pas par la corbeille.
+- **Correction** : une tâche supprimée puis rétablie revient maintenant aussi sur les autres appareils synchronisés.
+- **Clore la tâche d'origine** : quand la dernière tâche issue d'un découpage est terminée, TAF propose de clore la tâche
+  d'origine et d'écrire son REX. Rien n'est proposé s'il lui reste des étapes à faire.
+- **Échéances réparties** : au découpage, les échéances s'étalent d'aujourd'hui à la date finale, dans l'ordre des étapes et
+  hors week-end. *Même date pour toutes* revient à l'ancien fonctionnement.
+
+Fichiers modifiés : `app.js`, `index.html`, `styles.css`, `sw.js` (cache v32), `README.md`. Aucune donnée à migrer.
+
 ## Nouveautés — jalons, tâches découpées, sauvegarde (janvier 2027, v31)
 
 - **Jalons qui suivent l'échéance** : quand une échéance déjà posée change, TAF propose de décaler d'autant les jalons pas
