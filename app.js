@@ -40,6 +40,8 @@ const DEFAULT_SETTINGS = {
   matin:true,            // première ouverture du jour : vue « Aujourd'hui »
   matinVu:"",            // dernier jour où la vue du matin a été proposée
   vueAvant:null,         // vue à retrouver après celle du matin
+  favoris:[],            // filtres favoris : [{q, collab, ech, tag, statut}]
+  favorisLe:"",          // date du dernier changement, pour la synchronisation
   vue:"liste",           // jour | liste | calendrier | frise
   friseZoom:"mois",      // semaine | mois | trimestre
   calArchives:false,     // calendrier : afficher les tâches archivées
@@ -174,7 +176,9 @@ function reunir(d, lots) {
   const n = faits.size;
   if (!n) return;
   const suite = () => { save(); queueSync(); renderAll(); renderDoublons(); };
-  const filtre = d.filtres.map(k => filters[k]);
+  const filtre = d.filtres.map(k => filters[k]), favoris = data.settings.favoris;
+  const renomme = (f, k) => { const l = lots.find(x => x.de.includes(f[k])); return l ? { ...f, [k]:l.vers } : f; };
+  if (favoris.some(f => d.filtres.some(k => renomme(f, k) !== f))) poserFavoris(favoris.map(f => d.filtres.reduce(renomme, f)));
   lots.forEach(({ de, vers }) => d.filtres.forEach(k => { if (de.includes(filters[k])) filters[k] = vers; }));
   suite();
   toast(`${P.s(n, "tâche")} ${n > 1 ? "modifiées" : "modifiée"}${lots.length === 1 ? ` : « ${lots[0].vers} »` : ""}.`, "ok", "Annuler", () => {
@@ -183,6 +187,7 @@ function reunir(d, lots) {
       if (t && JSON.stringify(t[d.champ]) === f.apres) { t[d.champ] = f.avant; touch(t); }
     });
     d.filtres.forEach((k, i) => { filters[k] = filtre[i]; });
+    if (data.settings.favoris !== favoris) poserFavoris(favoris);
     suite();
   });
 }
@@ -359,7 +364,101 @@ function purgeTombstones() {
      sur un autre appareil ; elles partent avec la trace de suppression. */
   purgees.forEach(supprimerImages);
 }
+/* ---------- Ctrl+Z : historique des actions sur les tâches, notes et modèles ----------
+   À chaque enregistrement, on compare avec l'état précédent : toute action est suivie, d'où qu'elle vienne.
+   Annuler ne touche que les champs restés tels que l'action les a laissés. Rien n'est gardé au rechargement. */
+const HORS_HISTORIQUE = ["updatedAt", "notifiedFor", "captures", "synchro"];   // une image effacée ne peut pas revenir
+const estVide = v => v === undefined || v === null || v === "" || v === false || v === 0 || (Array.isArray(v) && !v.length);
+const videDe = v => Array.isArray(v) ? [] : typeof v === "string" ? "" : typeof v === "boolean" ? false : null;
+const photo = t => JSON.stringify(Object.fromEntries(Object.entries(t).filter(([, v]) => !estVide(v))), (k, v) => HORS_HISTORIQUE.includes(k) ? undefined : v);
+let etatConnu = null, silence = 0, tourEnCours = null;
+let aAnnuler = [], aRefaire = [];        // [{ groupe, chg: Map(id → { nouveau, photo, champs:{ clé:{ avant, apres } } }) }]
+function silencieux(f) { silence++; try { return f(); } finally { silence--; } }
+function oublierHistorique() { aAnnuler = []; aRefaire = []; etatConnu = new Map(data.tasks.map(t => [t.id, photo(t)])); }
+/* Une fiche ouverte ou un REX en cours de frappe ne font qu'une action ; sinon, une action par geste */
+function groupeAction() {
+  if (sheetId) return "fiche" + sheetSession;
+  if (rexOuvert && rexOuvert.carte) return "rex" + rexOuvert.t.id;
+  if (!tourEnCours) { tourEnCours = {}; setTimeout(() => { tourEnCours = null; }, 0); }
+  return tourEnCours;
+}
+function suivreHistorique() {
+  if (!etatConnu) return;
+  const vu = new Map(), diff = [];
+  data.tasks.forEach(t => { const p = photo(t); vu.set(t.id, p); if (etatConnu.get(t.id) !== p) diff.push([t.id, etatConnu.get(t.id), p]); });
+  etatConnu = vu;
+  if (silence || !diff.length) return;
+  aRefaire = [];
+  const groupe = groupeAction();
+  let e = aAnnuler[aAnnuler.length - 1];
+  const creee = e && sheetId && sheetIsNew && e.chg.has(sheetId) && e.chg.get(sheetId).nouveau;     // saisie d'une nouvelle tâche
+  if (!e || (e.groupe !== groupe && !creee)) { e = { groupe, chg:new Map() }; aAnnuler.push(e); if (aAnnuler.length > 50) aAnnuler.shift(); }
+  diff.forEach(([id, avant, apres]) => {
+    const a = avant ? JSON.parse(avant) : {}, b = JSON.parse(apres);
+    const c = e.chg.get(id) || { nouveau:!avant, champs:{} };
+    c.photo = apres;
+    new Set([...Object.keys(a), ...Object.keys(b)]).forEach(k => {
+      if (JSON.stringify(a[k]) === JSON.stringify(b[k])) return;
+      const x = c.champs[k] = c.champs[k] || { avant:a[k] };
+      x.apres = b[k];
+      if (JSON.stringify(x.avant) === JSON.stringify(x.apres)) delete c.champs[k];
+    });
+    if (c.nouveau || Object.keys(c.champs).length) e.chg.set(id, c); else e.chg.delete(id);
+  });
+  if (!e.chg.size) aAnnuler.pop();
+}
+/* sens : "avant" pour annuler, "apres" pour rétablir. Rend le nombre d'éléments réellement modifiés. */
+function appliquerAction(e, sens) {
+  const depuis = sens === "avant" ? "apres" : "avant";
+  let n = 0;
+  e.chg.forEach((c, id) => {
+    const t = data.tasks.find(x => x.id === id);
+    if (!t || (t.sansRetour && !nomElement(t))) return;      // contenu effacé pour de bon
+    if (c.nouveau) {
+      if (sens === "avant") {
+        if (t.deleted || photo(t) !== c.photo) return;      // modifiée depuis, ailleurs : on la garde
+        t.deleted = true; t.deletedAt = new Date().toISOString(); t.sansRetour = e.chg.size > 1;
+        touch(t);
+      } else { if (!t.deleted) return; t.sansRetour = false; retablir(t); }
+      n++; return;
+    }
+    const ici = JSON.parse(photo(t));
+    let change = false;
+    Object.entries(c.champs).forEach(([k, x]) => {
+      if (JSON.stringify(ici[k]) !== JSON.stringify(x[depuis])) return;
+      t[k] = x[sens] === undefined ? videDe(t[k]) : JSON.parse(JSON.stringify(x[sens]));
+      change = true;
+    });
+    if (change) { touch(t); n++; }
+  });
+  return n;
+}
+function nomAction(e) {
+  const l = [...e.chg], arch = l.find(([, c]) => c.champs.archived);
+  if (l.length > 1 && !arch) return `modification de ${l.length} éléments`;
+  const [id, c] = arch || l[0], t = data.tasks.find(x => x.id === id), nom = (t && nomElement(t)) || "Sans sujet";
+  const quoi = c.nouveau ? "création" : c.champs.deleted ? (c.champs.deleted.apres ? "suppression" : "rétablissement")
+    : c.champs.archived ? (c.champs.archived.apres ? "archivage" : "réactivation") : "modification";
+  return `${quoi} de « ${nom.length > 60 ? nom.slice(0, 59) + "…" : nom} »`;
+}
+function annulerAction(refaire) {
+  const pile = refaire ? aRefaire : aAnnuler;
+  if (rexOuvert) fermerRex();
+  let e;
+  while ((e = pile.pop())) {
+    const nom = nomAction(e);
+    if (!silencieux(() => { const n = appliquerAction(e, refaire ? "apres" : "avant"); if (n) save(); return n; })) continue;   // déjà annulée autrement
+    (refaire ? aAnnuler : aRefaire).push(e);
+    /* Les messages qui proposaient d'agir sur ce qui vient d'être annulé n'ont plus lieu d'être */
+    $$("#toasts > .toast").filter(x => $$("button", x).some(b => /^(Annuler|Rétablir|Décaler|La clore)/.test(b.textContent))).forEach(x => x.fermer());
+    queueSync(); renderAll();
+    toast(refaire ? `Rétabli : ${nom}.` : `Annulé : ${nom}.`, "ok", refaire ? "Annuler" : "Rétablir", () => { if ((refaire ? aAnnuler : aRefaire).includes(e)) annulerAction(!refaire); });
+    return;
+  }
+  toast(refaire ? "Rien à rétablir." : "Rien à annuler depuis l'ouverture de TAF.");
+}
 function save() {
+  suivreHistorique();
   try { localStorage.setItem(STORE_KEY, JSON.stringify(data)); }
   catch (e) { toast("Sauvegarde impossible : l'espace du navigateur est plein.", "warn"); }
 }
@@ -729,9 +828,48 @@ function refreshCounters() {
   refreshTagSelects();
   renderStatutSeg();
   renderRexSeg();
+  renderFavoris();
   $$(".fsel").forEach(sel => sel.classList.toggle("is-set", !!sel.value));
 }
 
+/* ---------- Filtres favoris ---------- */
+const CLES_FILTRE = ["q", "collab", "ech", "tag", "statut"];
+const filtresEnCours = () => Object.fromEntries(CLES_FILTRE.map(k => [k, filters[k] || ""]));
+const memesFiltres = (a, b) => CLES_FILTRE.every(k => (a[k] || "") === (b[k] || ""));
+function appliquerFiltres(f) {
+  CLES_FILTRE.forEach(k => { filters[k] = (f && f[k]) || ""; });
+  $("#q").value = filters.q; $("#filtre-echeance").value = filters.ech;
+  renderView();
+}
+function poserFavoris(l) {
+  data.settings.favoris = l; data.settings.favorisLe = new Date().toISOString();
+  touchMeta(); save(); queueSync(); renderFavoris();
+}
+function renderFavoris() {
+  const box = $("#favoris"), ici = filtresEnCours(), actif = CLES_FILTRE.some(k => ici[k]), l = data.settings.favoris || [];
+  const courant = l.find(f => memesFiltres(f, ici));
+  box.textContent = "";
+  box.hidden = !l.length && !actif;
+  l.forEach(f => {
+    Object.assign(filters, f);
+    const n = filteredActives().length;
+    Object.assign(filters, ici);
+    const nom = filtresTexte(f).join(", ").replace(/^./, c => c.toUpperCase());
+    const b = el("button", { type:"button", class:"fav", "aria-pressed":String(f === courant), title:f === courant ? "Retirer ces filtres" : "Appliquer ces filtres" });
+    b.append(el("span", {}, nom), el("span", { class:"cnt" }, String(n)));
+    b.addEventListener("click", () => { const i = l.indexOf(f); appliquerFiltres(f === courant ? null : f); const x = $$("#favoris .fav")[i]; if (x) x.focus(); });
+    box.appendChild(b);
+  });
+  if (!actif) return;
+  const lien = (txt, f) => { const b = el("button", { type:"button", class:"link-btn" }, txt); b.addEventListener("click", f); box.appendChild(b); };
+  if (courant) lien("Retirer des favoris", () => {
+    const avant = data.settings.favoris;
+    poserFavoris(avant.filter(f => f !== courant));
+    toast("Favori retiré.", "ok", "Annuler", () => poserFavoris(avant));
+  });
+  else lien("Garder en favori", () => { poserFavoris([...l, ici]); const x = $("#favoris .fav[aria-pressed=true]"); if (x) x.focus(); });
+  lien("Effacer les filtres", () => { appliquerFiltres(null); $("#q").focus({ preventScroll:true }); });
+}
 /* Filtre par statut, en boutons avec leur nombre */
 function renderStatutSeg() {
   const box = $("#seg-statut");
@@ -1027,7 +1165,7 @@ function viderCorbeille() {
   $$("#toasts > .toast").forEach(x => x.fermer());          // un « Annuler » encore affiché n'aurait plus rien à rétablir
   l.forEach(effacerContenu);
   lastUndo = null;
-  save(); queueSync(); renderCorbeille(); majEtatsCfg();
+  save(); oublierHistorique(); queueSync(); renderCorbeille(); majEtatsCfg();
   toast("Corbeille vidée.", "ok");
 }
 
@@ -1220,7 +1358,7 @@ function carteRex(r) {
   const tt = el("div");
   tt.append(el("p", { class:"rv-sur" }, "Tâche terminée · REX facultatif"), el("h3", { id:"rv-titre" }, t.sujet || "Sans sujet"));
   const annuler = el("button", { type:"button", class:"link-btn" }, "Annuler l'archivage");
-  annuler.addEventListener("click", () => { fermerRex(); undo(r.action); });
+  annuler.addEventListener("click", () => { fermerRex(); silencieux(() => undo(r.action)); });
   tete.append(tt, annuler);
 
   const champ = el("div", { class:"form-field is-rex" });
@@ -1328,7 +1466,7 @@ function ding() {
 /* ============================================================
    Panneau détail
    ============================================================ */
-let sheetId = null, sheetIsNew = false;
+let sheetId = null, sheetIsNew = false, sheetSession = 0;
 const datesJalons = t => jalonsDe(t).map(j => j.id + j.date).join();
 let echeanceOuverte = null;      // { id, echeance, jalons } à l'ouverture de la fiche : un report se compte à la fermeture
 function cloreEcheance() {
@@ -1377,6 +1515,7 @@ function openSheet(id, opts) {
   cloreEcheance();
   sheetId = id;
   sheetIsNew = !!(opts && opts.isNew);
+  sheetSession++;
   echeanceOuverte = sheetIsNew ? null : { id, echeance:t.echeance, jalons:datesJalons(t) };
   $("#sheet-eyebrow").textContent = sheetIsNew
     ? "Nouvelle tâche"
@@ -2077,8 +2216,8 @@ const P = {
   s(n, mot) { return n + " " + (n > 1 ? mot.split(" ").map(w => w + "s").join(" ") : mot); }
 };
 /* Résumé lisible des filtres actifs de la liste */
-function filtresTexte() {
-  const f = [];
+function filtresTexte(x) {
+  const f = [], filters = x || filtresEnCours();
   if (filters.q) f.push("recherche « " + filters.q + " »");
   if (filters.statut) f.push(STATUTS[filters.statut].pluriel.toLowerCase());
   if (filters.collab) f.push(filters.collab);
@@ -2706,7 +2845,7 @@ function toast(msg, kind, actionLabel, action, seconde) {
   t.appendChild(el("p", {}, msg));
   [seconde, actionLabel && [actionLabel, action]].filter(Boolean).forEach(([nom, faire]) => {
     const b = el("button", {}, nom);
-    b.addEventListener("click", () => { faire && faire(); dismiss(); });
+    b.addEventListener("click", () => { if (faire) { if (nom === "Annuler") silencieux(faire); else faire(); } dismiss(); });
     t.appendChild(b);
   });
   if (seconde) t.classList.add("is-double");
@@ -2925,7 +3064,7 @@ function importJSON(file) {
     }
 
     migrateTasks();
-    save(); queueSync(); renderAll();
+    save(); oublierHistorique(); queueSync(); renderAll();
 
     /* Captures contenues dans la sauvegarde : on complète celles qui manquent ici. */
     if (parsed.images && PJ()) {
@@ -3549,6 +3688,7 @@ function queueSync() {
 function settingsForSync() {
   const s = { reminders:data.settings.reminders, lead:data.settings.lead };
   if (data.settings.couleursLe) { s.couleurs = data.settings.couleurs; s.couleursLe = data.settings.couleursLe; }
+  if (data.settings.favorisLe) { s.favoris = data.settings.favoris; s.favorisLe = data.settings.favorisLe; }
   return s;
 }
 
@@ -3575,7 +3715,7 @@ async function syncNow(silent) {
     const payload = await res.json();
     const changed = mergeRemote(payload);
     data.sync.lastAt = payload.serverTime || new Date().toISOString();
-    save();
+    silencieux(save);                    // ce qui vient d'un autre appareil ne s'annule pas ici
     setSyncState("ok");
     if (changed) { renderAll(); if (!silent) toast("Données à jour sur cet appareil.", "ok"); }
     else if (!silent) toast("Tout est déjà synchronisé.", "ok");
@@ -3598,6 +3738,21 @@ function fusionnerCouleur(m) {
     return change;
   }
   if (ici > labas) {             // l'espace ne connaît pas encore ce choix : on le renvoie
+    data.metaUpdatedAt = new Date(Math.max(Date.now(), new Date(data.metaUpdatedAt).getTime() + 1)).toISOString();
+    setTimeout(queueSync, 0);
+  }
+  return false;
+}
+/* Filtres favoris : même règle que la couleur, la liste la plus récente gagne */
+function fusionnerFavoris(m) {
+  const d = data.settings, r = (m && m.settings) || {}, ici = d.favorisLe || "", labas = String(r.favorisLe || "");
+  if (Array.isArray(r.favoris) && labas > ici) {
+    d.favoris = r.favoris.filter(f => f && typeof f === "object").map(f => Object.fromEntries(CLES_FILTRE.map(k => [k, String(f[k] || "")])))
+      .filter(f => (!f.statut || STATUTS[f.statut]) && CLES_FILTRE.some(k => f[k]));
+    d.favorisLe = labas;
+    return true;
+  }
+  if (ici > labas) {
     data.metaUpdatedAt = new Date(Math.max(Date.now(), new Date(data.metaUpdatedAt).getTime() + 1)).toISOString();
     setTimeout(queueSync, 0);
   }
@@ -3632,6 +3787,7 @@ function mergeRemote(payload) {
     changed = true;
   }
   if (fusionnerCouleur(m)) changed = true;
+  if (fusionnerFavoris(m)) changed = true;
   return changed;
 }
 
@@ -3911,6 +4067,8 @@ const EXPORT_DOCS = [
     ico:'<rect x="5" y="3" width="14" height="18"/><path d="M8 8l1.5 1.5L12 7M14 8.5h2.5M8 13h8M8 16.5h5"/>' },
   { k:"cal",   title:"Calendrier du mois", desc:"Les échéances d'un mois, à afficher ou à emporter", fmts:["pdf"], land:true,
     ico:'<rect x="3" y="5" width="18" height="16"/><path d="M3 10h18M8 3v4M16 3v4M7 14h3M14 14h3M7 17.5h3"/>' },
+  { k:"agenda", title:"Vers mon agenda", desc:"Échéances et jalons, pour Outlook ou Google Agenda", fmts:["ics"], land:false,
+    ico:'<rect x="3" y="5" width="18" height="16"/><path d="M3 10h18M8 3v4M16 3v4M12 12.5v6M9 15.5h6"/>' },
   { k:"frise", title:"Frise chronologique", desc:"Le planning des tâches, de la création à l'échéance", fmts:["pdf"], land:true,
     ico:'<path d="M3 4v16"/><rect x="5" y="6" width="9" height="3"/><rect x="9" y="11" width="11" height="3"/><rect x="6" y="16" width="7" height="3"/>' },
   { k:"bord",  title:"Tableau de bord", desc:"Chiffres clés, graphiques, échéances", fmts:["pdf"], land:true,
@@ -3928,6 +4086,7 @@ const exp = {
   jour:{ filtres:true, lignes:true },
   semaine:{ recul:"0", rex:true, retards:true, suite:true, lignes:true },
   cal:{ mois:null, filtres:true, jalons:true, archives:false, sansDate:true },
+  agenda:{ filtres:true, echeances:true, jalons:true, rappel:false },
   frise:{ periode:"auto", filtres:true, grouper:true, jalons:true, charge:true, archives:false },
   bord:{ prochaines:true, enlisees:true, points:false },
   synth:{ contexte:true, journal:true, vides:true, captures:true, unePage:true },
@@ -3986,7 +4145,7 @@ function renderExport() {
   box.innerHTML = "";
   const fmtWrap = el("div");
   fmtWrap.appendChild(el("span", { class:"lbl" }, "Format"));
-  const FL = { pdf:"PDF", csv:"CSV (Excel)", json:"JSON" };
+  const FL = { pdf:"PDF", csv:"CSV (Excel)", json:"JSON", ics:"ICS (agenda)" };
   const formatPage = cur.land ? "A4 paysage" : "A4 portrait";
   if (cur.fmts.length > 1) {
     const grp = el("div", { class:"seg-group", role:"group", "aria-label":"Format" });
@@ -4002,7 +4161,8 @@ function renderExport() {
   const NOTES = {
     pdf:"Les couleurs choisies dans les réglages sont imprimées telles quelles. Pour un fichier, choisissez « Enregistrer au format PDF » dans la fenêtre d'impression.",
     csv:"Point-virgule, accents conservés : s'ouvre directement dans Excel.",
-    json:"Pour sauvegarder, changer d'appareil ou repartir de zéro sans rien perdre."
+    json:"Pour sauvegarder, changer d'appareil ou repartir de zéro sans rien perdre.",
+    ics:"S'ouvre ou s'importe dans Outlook, Google Agenda et Apple Calendrier. Le fichier est une photo du moment : ce qui change ensuite dans TAF n'y est pas reporté."
   };
   fmtWrap.appendChild(el("p", { class:"export-note" }, NOTES[exp.fmt]));
   box.appendChild(fmtWrap);
@@ -4072,6 +4232,12 @@ function renderExport() {
     chk("jalons", "Afficher les jalons", "Un losange et l'intitulé, au jour prévu");
     chk("sansDate", "Lister les tâches sans échéance", "Sous le calendrier, pour les planifier à la main");
     chk("archives", "Inclure les tâches archivées", "Au jour de leur clôture, barrées");
+  } else if (cur.k === "agenda") {
+    titre("Contenu");
+    chk("filtres", "Appliquer les filtres actifs", f.length ? f.join(", ") : "Aucun filtre en cours");
+    chk("echeances", "Échéances", "À partir d'aujourd'hui, sur la journée entière");
+    chk("jalons", "Jalons pas encore atteints");
+    chk("rappel", "Rappel la veille à 9 h", "Certains agendas appliquent leurs propres rappels");
   } else if (cur.k === "frise") {
     choix("Période", [["auto", "Toutes les tâches"], ["4m", "4 mois autour d'aujourd'hui"], ["6m", "6 mois à partir du mois dernier"], ["12m", "12 mois à partir du mois dernier"]],
       o.periode, v => { o.periode = v; });
@@ -4130,7 +4296,7 @@ function renderExport() {
 
   function majApercu() {
     const pv = $("#export-pv");
-    pv.className = "pv-page " + (cur.k === "sauv" ? "pv-file" : cur.land ? "pv-land" : "pv-port");
+    pv.className = "pv-page " + (cur.k === "sauv" || cur.k === "agenda" ? "pv-file" : cur.land ? "pv-land" : "pv-port");
     pv.innerHTML = apercuDoc(cur.k);
     let info = "";
     if (cur.k === "liste") {
@@ -4147,20 +4313,24 @@ function renderExport() {
     } else if (cur.k === "frise") {
       const n = (exp.frise.filtres ? filteredActives() : actives()).length + (exp.frise.archives ? archived().length : 0);
       info = `A4 paysage · ${P.s(n, "tâche")} · 1 page`;
+    } else if (cur.k === "agenda") {
+      const n = evenementsAgenda(exp.agenda).length;
+      info = n ? `Fichier .ics · ${P.s(n, "événement")}` : "Rien à venir avec ces choix";
     } else if (cur.k === "bord") info = "A4 paysage · 1 page";
     else if (cur.k === "synth") info = `A4 portrait · ${P.s(synthData(synthRange).list.length, "tâche close")}` + (exp.synth.unePage ? " · 1 page" : "");
     else if (cur.k === "fiche") info = exp.tache ? "A4 portrait · 1 page" : "Aucune tâche à imprimer";
     else info = "Fichier .json · à garder en lieu sûr";
     $("#export-info").textContent = info;
     const go = $("#export-go");
-    go.textContent = exp.fmt === "csv" ? "Télécharger le CSV" : exp.fmt === "json" ? "Télécharger la sauvegarde" : "Imprimer / PDF";
-    go.disabled = cur.k === "fiche" && !exp.tache;
+    go.textContent = exp.fmt === "csv" ? "Télécharger le CSV" : exp.fmt === "json" ? "Télécharger la sauvegarde" : exp.fmt === "ics" ? "Télécharger le fichier" : "Imprimer / PDF";
+    go.disabled = (cur.k === "fiche" && !exp.tache) || (cur.k === "agenda" && !evenementsAgenda(exp.agenda).length);
   }
 }
 
 /* Aperçu miniature, fidèle à la mise en page de chaque document */
 function apercuDoc(k) {
   if (k === "sauv") return `<div class="pv-json"><b>{ }</b><span>JSON</span></div>`;
+  if (k === "agenda") return `<div class="pv-json"><b>${new Date().getDate()}</b><span>ICS</span></div>`;
   const tete = `<div class="pv-head"><i class="pv-logo"></i><span class="pv-tt"><b></b><em></em></span><i class="pv-majin"></i></div>`;
   const ligne = (w, c) => `<div class="pv-row">${c ? `<i class="pv-ck"></i>` : ""}<span style="width:${w}%"></span></div>`;
   let corps = "";
@@ -4250,6 +4420,7 @@ function apercuDoc(k) {
 function runExport() {
   const d = exp.doc;
   if (d === "liste" && exp.fmt === "csv") { exportCSV({ filtres:exp.liste.filtres }); closeExport(); return; }
+  if (d === "agenda") { exportAgenda(exp.agenda); closeExport(); return; }
   if (d === "sauv") { exportSauvegarde(exp.sauv); closeExport(); return; }
   closeExport();
   if (d === "liste") doPrint("taches", exp.liste);
@@ -4260,6 +4431,50 @@ function runExport() {
   else if (d === "bord") doPrint("bord", exp.bord);
   else if (d === "synth") doPrint("synthese", { ...exp.synth, range:synthRange });
   else if (d === "fiche") doPrint("fiche", { ...exp.fiche, tache: data.tasks.find(t => t.id === exp.tache) });
+}
+
+/* ---------- Export vers l'agenda (.ics, RFC 5545) ---------- */
+function evenementsAgenda(o) {
+  const today = todayISO(), ev = [];
+  (o.filtres ? filteredActives() : actives()).forEach(t => {
+    if (o.echeances && t.echeance >= today) ev.push({ uid:t.id, date:t.echeance, titre:t.sujet || "Sans sujet", t });
+    if (o.jalons) jalonsDe(t).filter(j => !j.fait && j.date >= today)
+      .forEach(j => ev.push({ uid:t.id + "-" + j.id, date:j.date, titre:`Jalon : ${j.titre} · ${t.sujet || "Sans sujet"}`, t }));
+  });
+  return ev.sort((a, b) => a.date.localeCompare(b.date));
+}
+function contenuICS(ev, rappel) {
+  const txt = v => String(v).replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
+  const jour = iso => iso.replace(/-/g, ""), instant = d => d.toISOString().replace(/[-:]|\.\d+/g, "");
+  /* 75 octets par ligne au plus, sans couper un caractère accentué */
+  const plier = l => {
+    const enc = new TextEncoder(), out = [];
+    let cur = "", n = 0;
+    for (const c of l) {
+      const p = enc.encode(c).length;
+      if (n + p > 75) { out.push(cur); cur = " "; n = 1; }
+      cur += c; n += p;
+    }
+    return out.concat(cur).join("\r\n");
+  };
+  const lignes = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//TAF//Travail a Faire//FR", "CALSCALE:GREGORIAN", "METHOD:PUBLISH", "X-WR-CALNAME:TAF"];
+  ev.forEach(({ uid, date, titre, t }) => {
+    const maj = new Date(t.updatedAt || t.createdAt || Date.now());
+    const desc = [t.collaboration ? "Collaboration : " + t.collaboration : "", "Statut : " + STATUTS[t.statut || "en-cours"].label,
+      t.objectif ? "Objectif : " + t.objectif : "", t.action ? "Action : " + t.action : ""].filter(Boolean).join("\n");
+    lignes.push("BEGIN:VEVENT", `UID:${uid}@taf`, "DTSTAMP:" + instant(new Date()), "SEQUENCE:" + Math.max(0, Math.floor(maj.getTime() / 1000)),
+      "DTSTART;VALUE=DATE:" + jour(date), "DTEND;VALUE=DATE:" + jour(ajoutJours(date, 1)), "SUMMARY:" + txt(titre), "DESCRIPTION:" + txt(desc), "TRANSP:TRANSPARENT");
+    if ((t.tags || []).length) lignes.push("CATEGORIES:" + t.tags.map(txt).join(","));
+    if (rappel) lignes.push("BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:" + txt(titre), "TRIGGER:-PT15H", "END:VALARM");
+    lignes.push("END:VEVENT");
+  });
+  return lignes.concat("END:VCALENDAR").map(plier).join("\r\n") + "\r\n";
+}
+function exportAgenda(o) {
+  const ev = evenementsAgenda(o);
+  if (!ev.length) return;
+  download(`taf-agenda-${todayISO()}.ics`, contenuICS(ev, o.rappel), "text/calendar;charset=utf-8");
+  toast(`${P.s(ev.length, "événement")} ${ev.length > 1 ? "prêts" : "prêt"} pour votre agenda.`, "ok");
 }
 
 /* Sauvegarde JSON au format habituel, avec les images si demandé */
@@ -5391,7 +5606,7 @@ function rappelBilan() {
 }
 /* Aide des raccourcis clavier */
 const RACCOURCIS = [
-  ["Partout", [["?", "Afficher cette aide"], ["/", "Rechercher"], ["N", "Nouvelle tâche, depuis l'onglet Tâches"], ["Ctrl + P", "Exporter et imprimer"], ["Échap", "Fermer la fenêtre ouverte"]]],
+  ["Partout", [["?", "Afficher cette aide"], ["/", "Rechercher"], ["N", "Nouvelle tâche, depuis l'onglet Tâches"], ["Ctrl + Z", "Annuler la dernière action"], ["Ctrl + Y", "Rétablir ce qui vient d'être annulé"], ["Ctrl + P", "Exporter et imprimer"], ["Échap", "Fermer la fenêtre ouverte"]]],
   ["Liste", [["Entrée", "Ouvrir la fiche ou modifier la cellule"], ["Tab", "Enregistrer et passer à la cellule suivante"], ["Ctrl + Entrée", "Enregistrer un texte long"]]],
   ["Fiche", [["Entrée", "Ajouter l'étape, le jalon ou le tag saisi"], ["Ctrl + Entrée", "Ajouter la note au journal"], ["Ctrl + V", "Coller une capture d'écran"]]],
   ["Calendrier", [["← → ↑ ↓", "Changer de jour"]]],
@@ -5755,7 +5970,7 @@ function wire() {
       if (!t.sansRetour) effacerContenu(t);
     });
     lastUndo = null;
-    save();
+    save(); oublierHistorique();
     closeCfg();
     renderAll();
 
@@ -5776,6 +5991,14 @@ function wire() {
     if ($("#aide").open) return;             // l'aide se ferme seule avec Échap
     if (e.key === "?" && !e.ctrlKey && !e.metaKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) {
       e.preventDefault(); ouvrirAide(); return;
+    }
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && /^[zy]$/i.test(e.key)) {
+      /* Dans un champ de texte, le navigateur annule la frappe ; une fenêtre ouverte garde la main */
+      const a = document.activeElement, champ = a.matches("textarea, select, input:not([type=checkbox]):not([type=radio])") && !(a.id === "rv-texte" && !a.value);
+      if (champ || document.querySelector("dialog[open]") || !["#sheet-backdrop", "#cfg-backdrop", "#synth-backdrop", "#export-backdrop"].every(x => $(x).hidden)) return;
+      e.preventDefault();
+      annulerAction(e.shiftKey || e.key.toLowerCase() === "y");
+      return;
     }
     if (e.key === "Escape") {
       if (document.querySelector("dialog.pj-visionneuse[open]")) return;   // la visionneuse se ferme d'abord
@@ -5845,6 +6068,7 @@ function boot() {
   let recharge = false;
   try { recharge = sessionStorage.getItem("taf-recharge") === "1"; sessionStorage.removeItem("taf-recharge"); } catch (e) {}
   if (!recharge) vueDuMatin();
+  oublierHistorique();
   wire();
   majBoutonsVue();
   renderAll();
