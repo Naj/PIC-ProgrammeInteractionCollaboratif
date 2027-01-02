@@ -631,7 +631,7 @@ function renderTable() {
   if ((data.settings.vue || "liste") !== "liste") { renderView(); return; }
   const head = $("#head-row");
   head.innerHTML = "";
-  head.appendChild(el("th", { class:"col-check" }, el("span", { class:"sr-only" }, "Archiver")));
+  head.appendChild(el("th", { class:"col-check" }, el("span", { class:"sr-only" }, selection ? "Sélectionner" : "Archiver")));
   const W = { sujet:"24%", collaboration:"170px", echeance:"130px", date:"110px", statut:"120px", score:"110px" };
   visCols().forEach(c => {
     const on = data.settings.sortKey === c.key;
@@ -678,12 +678,114 @@ function renderTable() {
 }
 
 /* Une ligne du tableau (et, sur mobile, une carte) */
+/* ---------- Sélection multiple ----------
+   selection : null hors du mode, sinon les identifiants cochés. Seules les lignes affichées comptent. */
+let selection = null, dernierCoche = null;
+const lignesAffichees = () => { const f = data.settings.closedGroups || {}; return filteredActives().filter(t => !f[t.statut || "en-cours"]); };
+const selectionnees = () => selection ? lignesAffichees().filter(t => selection.has(t.id)) : [];
+function modeSelection(on) {
+  if (on && (data.settings.vue || "liste") !== "liste") setVue("liste");
+  selection = on ? new Set() : null; dernierCoche = null;
+  renderTable();
+  if (on) { const c = $(".sel-box"); if (c) c.focus({ preventScroll:true }); } else $("#btn-selection").focus({ preventScroll:true });
+}
+function cocherLigne(id, jusque) {
+  const on = !selection.has(id), ids = $$("#body-taches tr.row").map(x => x.dataset.id);
+  const a = jusque ? ids.indexOf(dernierCoche) : -1, b = ids.indexOf(id);
+  (a < 0 ? [id] : ids.slice(Math.min(a, b), Math.max(a, b) + 1)).forEach(x => { if (on) selection.add(x); else selection.delete(x); });
+  dernierCoche = id;
+  $$("#body-taches tr.row").forEach(tr => { const c = selection.has(tr.dataset.id); tr.classList.toggle("is-sel", c); $(".sel-box", tr).checked = c; });
+  renderBarreSelection();
+}
+function renderBarreSelection() {
+  const bar = $("#sel-barre"), ici = !!selection && view === "taches" && (data.settings.vue || "liste") === "liste";
+  document.body.classList.toggle("is-selection", ici);
+  $("#btn-selection").setAttribute("aria-pressed", String(!!selection));
+  bar.hidden = !ici;
+  if (!ici) return;
+  const l = selectionnees(), n = l.length, tout = lignesAffichees().length;
+  $("#sel-n").textContent = n ? `${P.s(n, "tâche")} ${n > 1 ? "sélectionnées" : "sélectionnée"}` : "Cochez des tâches";
+  $("#sel-tout").textContent = n && n === tout ? "Tout décocher" : `Tout cocher (${tout})`;
+  $("#sel-tout").hidden = !tout;
+  $("#sel-actions").disabled = !n;
+  const st = $("#sel-statut");
+  if (st.options.length < 2) STATUT_ORDER.forEach(k => st.appendChild(el("option", { value:k }, STATUTS[k].label)));
+  st.value = "";
+  fillSelect($("#sel-tag-moins"), [...new Set(l.flatMap(t => t.tags || []))].sort((a, b) => a.localeCompare(b, "fr")), "", "Retirer un tag");
+  const dl = $("#sel-tags");
+  dl.textContent = "";
+  [...new Set(live().flatMap(t => t.tags || []))].sort((a, b) => a.localeCompare(b, "fr")).forEach(tg => dl.appendChild(el("option", { value:tg })));
+  document.body.style.setProperty("--sel-h", bar.offsetHeight + "px");      // les messages et la fin de page passent au-dessus
+}
+/* modifier(t) rend true si la tâche change. Un seul message, une seule annulation pour tout le lot. */
+function modifierSelection(modifier, dire, seconde) {
+  const l = selectionnees().filter(t => modifier(t) && (touch(t), true));
+  if (!l.length) { toast("Rien à changer : c'est déjà le cas.", "ok"); renderBarreSelection(); return; }
+  save(); queueSync(); renderTable(); renderBoard();
+  const e = aAnnuler[aAnnuler.length - 1];
+  toast(`${P.s(l.length, "tâche")} : ${dire}.`, "ok", "Annuler", () => {
+    const i = aAnnuler.indexOf(e);
+    if (i < 0) return;
+    aAnnuler.push(aAnnuler.splice(i, 1)[0]);
+    annulerAction(false);
+  }, seconde && seconde(l));
+}
+function wireSelection() {
+  window.addEventListener("resize", () => { if (selection) renderBarreSelection(); });
+  $("#btn-selection").addEventListener("click", () => modeSelection(!selection));
+  $("#sel-fin").addEventListener("click", () => modeSelection(false));
+  $("#sel-tout").addEventListener("click", () => {
+    const l = lignesAffichees(), plein = l.every(t => selection.has(t.id));
+    selection = new Set(plein ? [] : l.map(t => t.id));
+    renderTable();
+  });
+  $("#sel-statut").addEventListener("change", e => {
+    const st = e.target.value;
+    if (STATUTS[st]) modifierSelection(t => { if ((t.statut || "en-cours") === st) return false; t.statut = st; return true; }, `statut « ${STATUTS[st].label} »`);
+  });
+  const fixer = () => {
+    const iso = $("#sel-date").value, avant = new Map();
+    if (!iso) { $("#sel-date").focus(); return; }
+    modifierSelection(t => {
+      if (t.echeance === iso) return false;
+      const a = t.echeance; avant.set(t.id, a);
+      t.echeance = iso; t.notifiedFor = undefined; compterReport(t, a);
+      return true;
+    }, `échéance le ${frDate(iso)}`, l => suiteJalons(l.map(t => ({ id:t.id, de:avant.get(t.id), vers:iso }))));
+    $("#sel-date").value = "";
+  };
+  const ajouter = () => {
+    const saisis = $("#sel-tag-plus").value.split(",").map(v => v.trim()).filter(Boolean);
+    if (!saisis.length) { $("#sel-tag-plus").focus(); return; }
+    const connus = [...new Set(live().flatMap(t => t.tags || []))];
+    const tags = saisis.map(v => connus.find(c => c === v) || connus.find(c => sansAccent(c) === sansAccent(v)) || v);      // même tag, même écriture
+    modifierSelection(t => {
+      const l = [...new Set([...(t.tags || []), ...tags])];
+      if (l.length === (t.tags || []).length) return false;
+      t.tags = l; return true;
+    }, `${tags.length > 1 ? "tags" : "tag"} « ${tags.join(" », « ")} » ${tags.length > 1 ? "ajoutés" : "ajouté"}`);
+    $("#sel-tag-plus").value = "";
+  };
+  $("#sel-date-ok").addEventListener("click", fixer);
+  $("#sel-tag-ok").addEventListener("click", ajouter);
+  $("#sel-date").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); fixer(); } });
+  $("#sel-tag-plus").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); ajouter(); } });
+  $("#sel-tag-moins").addEventListener("change", e => {
+    const tg = e.target.value;
+    if (tg) modifierSelection(t => { if (!(t.tags || []).includes(tg)) return false; t.tags = t.tags.filter(x => x !== tg); return true; }, `tag « ${tg} » retiré`);
+  });
+}
 function rowFor(t, i) {
   const tr = el("tr", { class:"row", "data-id":t.id });
   tr.style.animationDelay = Math.min(i * 18, 360) + "ms";
 
   const tdC = el("td", { class:"col-check " + railOf(t) });
-  tdC.appendChild(el("button", { class:"check-box", "data-act":"archive", type:"button",
+  if (selection) {
+    const ck = el("input", { type:"checkbox", class:"sel-box", "aria-label":"Sélectionner « " + (t.sujet || "cette tâche") + " »" });
+    ck.checked = selection.has(t.id);
+    tr.classList.toggle("is-sel", ck.checked);
+    tdC.appendChild(ck);
+  } else tdC.appendChild(el("button", { class:"check-box", "data-act":"archive", type:"button",
     title:"Archiver la tâche", "aria-label":"Archiver « " + (t.sujet || "cette tâche") + " »" }));
   tr.appendChild(tdC);
 
@@ -829,6 +931,7 @@ function refreshCounters() {
   renderStatutSeg();
   renderRexSeg();
   renderFavoris();
+  renderBarreSelection();
   $$(".fsel").forEach(sel => sel.classList.toggle("is-set", !!sel.value));
 }
 
@@ -5604,10 +5707,79 @@ function rappelBilan() {
   const n = b.closes.length - b.rex;
   toast(`Bilan de la semaine : ${P.s(b.closes.length, "tâche terminée")}${n ? `, ${n} REX à écrire` : ""}.`, "ok", "Voir", () => { setView("taches"); setVue("jour"); });
 }
+/* ============================================================
+   Contenu reçu du menu « Partager » d'Android
+   sw.js range l'envoi dans le cache « taf-partage », puis ouvre l'application avec ?partage=1.
+   ============================================================ */
+const MAX_CAPTURES_TACHE = 20;
+async function lirePartage() {
+  if (!("caches" in window)) return null;
+  const c = await caches.open("taf-partage"), m = await c.match("/__partage/meta");
+  if (!m) return null;
+  const d = await m.json(), images = [];
+  for (let i = 0; i < d.images.length; i++) {
+    const r = await c.match("/__partage/image-" + i);
+    if (r) images.push(new File([await r.blob()], d.images[i].nom || "image.png", { type:d.images[i].type }));
+  }
+  await caches.delete("taf-partage");
+  const urls = PJ().liens.extraire([d.url, d.text, d.title].join("\n"));
+  const sansUrl = v => String(v || "").replace(/\bhttps?:\/\/[^\s<>"')]+/gi, " ").replace(/[ \t]+/g, " ").trim();
+  const texte = sansUrl(d.text), titre = sansUrl(d.title) || texte.split("\n")[0].slice(0, 120);
+  const liens = urls.map(u => PJ().liens.creer(u, urls.length === 1 ? titre : "")).filter(Boolean);
+  return liens.length || images.length || titre ? { titre, texte:texte === titre ? "" : texte, liens, images } : null;
+}
+async function recevoirPartage() {
+  let p = null;
+  try { p = await lirePartage(); } catch (e) { /* message ci-dessous */ }
+  if (!p) { toast("Rien n'a pu être lu dans ce partage.", "warn"); return; }
+  const dlg = $("#partage"), sel = $("#partage-tache"), ok = $("#partage-ok"), ul = $("#partage-contenu");
+  ul.textContent = "";
+  if (p.titre && !p.liens.some(l => l.titre === p.titre)) ul.appendChild(el("li", {}, p.titre));
+  p.liens.forEach(l => { const li = el("li", {}, l.titre); li.appendChild(el("small", {}, PJ().liens.domaine(l.url))); ul.appendChild(li); });
+  if (p.images.length) ul.appendChild(el("li", {}, P.s(p.images.length, "image")));
+  sel.textContent = "";
+  sel.appendChild(el("option", { value:"" }, "Nouvelle tâche"));
+  const grp = el("optgroup", { label:"Ajouter à une tâche" });
+  actives().slice().sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || ""))).forEach(t => grp.appendChild(el("option", { value:t.id }, t.sujet || "Sans sujet")));
+  if (grp.children.length) sel.appendChild(grp);
+  ok.disabled = false;
+  ok.onclick = async () => {
+    ok.disabled = true;
+    try { await rangerPartage(p, sel.value); } catch (e) { toast("Partage non enregistré : " + (e.message || e), "warn"); ok.disabled = false; return; }
+    dlg.close();
+  };
+  dlg.showModal();
+  sel.focus();
+}
+async function rangerPartage(p, id) {
+  const existante = id && data.tasks.find(t => t.id === id && !t.deleted && !t.archived), cible = existante ? id : uid();
+  const place = MAX_CAPTURES_TACHE - (existante ? (existante.captures || []).length : 0), captures = [];
+  let perdues = Math.max(0, p.images.length - place);
+  for (const f of p.images.slice(0, Math.max(0, place))) {
+    try {
+      const i = await PJ().images.preparerCapture(f);
+      const meta = { id:PJ().liens.nouvelId(), nom:f.name.replace(/\.[^.]+$/, "") + (i.type === "image/webp" ? ".webp" : i.type === "image/jpeg" ? ".jpg" : ".png"),
+        largeur:i.largeur, hauteur:i.hauteur, taille:i.taille, type:i.type, ajouteLe:new Date().toISOString() };
+      await PJ().capturesDb.ajouter({ tacheId:cible, blob:i.blob, vignette:i.vignette, ...meta });
+      captures.push(meta);
+    } catch (e) { perdues++; }
+  }
+  setView("taches");
+  if (existante) {
+    const t = existante, now = new Date().toISOString(), note = [p.titre, p.texte].filter(x => x && !p.liens.some(l => l.titre === x)).join("\n");
+    t.liens = [...(t.liens || []), ...p.liens.filter(l => !PJ().liens.existeDeja(t.liens, l.url))];
+    t.captures = [...(t.captures || []), ...captures];
+    if (note) t.comments = [...(t.comments || []), { id:uid(), texte:note, at:now, updatedAt:now }];
+    touch(t); save(); queueSync(); renderView();
+    openSheet(id);
+    toast(`Ajouté à « ${t.sujet || "Sans sujet"} ».`, "ok");
+  } else newTask({ id:cible, sujet:p.titre || (p.liens[0] && p.liens[0].titre) || "Capture partagée", commentaire:p.texte, liens:p.liens, captures });
+  if (perdues) toast(`${P.s(perdues, "image")} non ${perdues > 1 ? "ajoutées" : "ajoutée"}.`, "warn");
+}
 /* Aide des raccourcis clavier */
 const RACCOURCIS = [
   ["Partout", [["?", "Afficher cette aide"], ["/", "Rechercher"], ["N", "Nouvelle tâche, depuis l'onglet Tâches"], ["Ctrl + Z", "Annuler la dernière action"], ["Ctrl + Y", "Rétablir ce qui vient d'être annulé"], ["Ctrl + P", "Exporter et imprimer"], ["Échap", "Fermer la fenêtre ouverte"]]],
-  ["Liste", [["Entrée", "Ouvrir la fiche ou modifier la cellule"], ["Tab", "Enregistrer et passer à la cellule suivante"], ["Ctrl + Entrée", "Enregistrer un texte long"]]],
+  ["Liste", [["Entrée", "Ouvrir la fiche ou modifier la cellule"], ["Tab", "Enregistrer et passer à la cellule suivante"], ["Ctrl + Entrée", "Enregistrer un texte long"], ["Maj + clic", "En mode sélection, cocher une série de lignes"]]],
   ["Fiche", [["Entrée", "Ajouter l'étape, le jalon ou le tag saisi"], ["Ctrl + Entrée", "Ajouter la note au journal"], ["Ctrl + V", "Coller une capture d'écran"]]],
   ["Calendrier", [["← → ↑ ↓", "Changer de jour"]]],
   ["Frise", [["← →", "Déplacer l'échéance ou le jalon sélectionné"], ["Maj + ← →", "Par semaine"], ["Alt + ← →", "Décaler toute la tâche"], ["Alt + ↑ ↓", "Changer de statut"], ["Entrée", "Valider le déplacement"]]]
@@ -5642,6 +5814,7 @@ function wireJour() {
 }
 
 function setVue(v) {
+  if (v !== "liste") selection = null;
   if (!["jour", "liste", "calendrier", "frise"].includes(v)) v = "liste";
   data.settings.vue = v; data.settings.vueAvant = null; save();
   majBoutonsVue();
@@ -5683,6 +5856,7 @@ function majBoutonsVue() {
 
 function setView(v) {
   view = v;
+  if (selection && v !== "taches") { selection = null; renderTable(); }
   $$(".tab").forEach(t => {
     const on = t.dataset.view === v;
     t.classList.toggle("is-active", on);
@@ -5761,6 +5935,7 @@ function wire() {
     if ((e.key === "Enter" || e.key === " ") && e.target.dataset.sort) { e.preventDefault(); e.target.click(); }
   });
 
+  wireSelection();
   /* Actions dans le tableau */
   $("#body-taches").addEventListener("click", e => {
     const g = e.target.closest("[data-grp]");
@@ -5774,6 +5949,11 @@ function wire() {
     }
     const tr = e.target.closest("tr");
     if (!tr) return;
+    if (selection) {
+      if (e.target.closest(".etp-zone")) return;
+      cocherLigne(tr.dataset.id, e.shiftKey);
+      return;
+    }
     const act = e.target.closest("[data-act]");
     if (!act) return;
     const id = tr.dataset.id;
@@ -5786,6 +5966,7 @@ function wire() {
     const c = e.target.closest(".cell");
     if (c && (e.key === "Enter" || e.key === " ")) {
       e.preventDefault();
+      if (selection) { cocherLigne(c.closest("tr").dataset.id, e.shiftKey); return; }
       if (c.dataset.key === "sujet") openSheet(c.closest("tr").dataset.id);
       else openEditorFor(c.closest("tr").dataset.id, c.dataset.key);
     }
@@ -5985,16 +6166,17 @@ function wire() {
 
   /* Raccourcis */
   $("#cfg-aide").addEventListener("click", ouvrirAide);
+  $("#partage-non").addEventListener("click", () => $("#partage").close());
   $("#aide-close").addEventListener("click", () => $("#aide").close());
   $("#aide").addEventListener("click", e => { if (e.target.id === "aide") e.target.close(); });
   document.addEventListener("keydown", e => {
-    if ($("#aide").open) return;             // l'aide se ferme seule avec Échap
+    if ($("#aide").open || $("#partage").open) return;             // l'aide se ferme seule avec Échap
     if (e.key === "?" && !e.ctrlKey && !e.metaKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) {
       e.preventDefault(); ouvrirAide(); return;
     }
     if ((e.ctrlKey || e.metaKey) && !e.altKey && /^[zy]$/i.test(e.key)) {
       /* Dans un champ de texte, le navigateur annule la frappe ; une fenêtre ouverte garde la main */
-      const a = document.activeElement, champ = a.matches("textarea, select, input:not([type=checkbox]):not([type=radio])") && !(a.id === "rv-texte" && !a.value);
+      const a = document.activeElement, champ = a.matches("textarea, input:not([type=checkbox]):not([type=radio])") && !(a.id === "rv-texte" && !a.value);
       if (champ || document.querySelector("dialog[open]") || !["#sheet-backdrop", "#cfg-backdrop", "#synth-backdrop", "#export-backdrop"].every(x => $(x).hidden)) return;
       e.preventDefault();
       annulerAction(e.shiftKey || e.key.toLowerCase() === "y");
@@ -6006,6 +6188,7 @@ function wire() {
       else if (!$("#sheet-backdrop").hidden) closeSheet();
       else if (!$("#synth-backdrop").hidden) closeSynth();
       else if (!$("#cfg-backdrop").hidden) closeCfg();
+      else if (selection && !$("#sel-barre").hidden) modeSelection(false);
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "p") {
       e.preventDefault();
@@ -6095,14 +6278,16 @@ function boot() {
       .catch(() => {});
   }
 
-  const started = (data.settings.intro !== false && window.PICIntro)
+  const partage = new URLSearchParams(location.search).has("partage");
+  if (partage) history.replaceState(null, "", location.pathname);
+  const started = (!partage && data.settings.intro !== false && window.PICIntro)
     ? window.PICIntro.play({ sound: data.settings.introSon !== false })
     : Promise.resolve();
 
   started.then(() => {
     if (data.sync.enabled) { writeSpaceForWorker(); syncNow(true); }
     configurerCaptures();
-    checkReminders();
+    if (partage) recevoirPartage(); else checkReminders();
     /* Éclats 3D préparés pendant un temps mort, pour que la première tâche terminée n'attende pas */
     if (window.TAFIntro3D && !matchMedia("(prefers-reduced-motion: reduce)").matches)
       (window.requestIdleCallback || (f => setTimeout(f, 800)))(() => window.TAFIntro3D.prepare());
