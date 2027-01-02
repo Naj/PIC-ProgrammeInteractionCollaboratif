@@ -7,6 +7,19 @@ des fichiers statiques déposés à la racine, prêts pour Cloudflare Pages.
 
 ---
 
+## Nouveautés — le matin, noms en double, bilan de la semaine (janvier 2027, v26)
+
+- **Le matin** : la première ouverture du jour affiche *Aujourd'hui* ; les suivantes retrouvent la dernière vue choisie.
+  Se coupe dans *Réglages → Confort*. Le réglage est propre à chaque appareil.
+- **Noms en double** (*Réglages*) : les collaborations qui ne diffèrent que par les accents, les majuscules, la ponctuation
+  ou l'ordre des mots se réunissent en un clic, archives comprises. *Remplacer un nom par un autre* traite les autres cas.
+  Chaque opération peut être annulée depuis le message qui suit.
+- **Bilan de la semaine** : tâches terminées et leurs REX, jalons atteints, retards et échéances à venir, sur une page A4.
+  Depuis le *Tableau de bord* ou la fenêtre d'export, pour la semaine en cours ou l'une des quatre précédentes.
+- **Correction** : la date de clôture suit l'heure de l'appareil. Une tâche terminée juste après minuit était datée de la veille.
+
+Fichiers modifiés : `app.js`, `index.html`, `styles.css`, `sw.js` (cache v26), `README.md`. Aucune donnée à migrer.
+
 ## Nouveautés — vue « Aujourd'hui », étapes dans la liste, collaborations (janvier 2027, v25)
 
 - **Aujourd'hui** : une vue à côté de *Liste*, avec les retards, les échéances et les jalons du jour. On y termine une tâche,
