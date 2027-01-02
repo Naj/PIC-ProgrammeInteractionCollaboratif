@@ -31,6 +31,9 @@ const COL_WIDTH = { date:7, sujet:12, collaboration:10, objectif:10,
 const DEFAULT_SETTINGS = {
   reminders:true, lead:1, sound:true, rexRapide:true, dense:false, intro:true, introSon:true,
   sortKey:"echeance", sortDir:"asc",
+  bilanVendredi:true,    // du vendredi au dimanche : proposer le bilan de la semaine
+  bilanRappele:"",       // lundi de la dernière semaine rappelée
+  bilanMasque:"",        // lundi de la semaine masquée
   matin:true,            // première ouverture du jour : vue « Aujourd'hui »
   matinVu:"",            // dernier jour où la vue du matin a été proposée
   vueAvant:null,         // vue à retrouver après celle du matin
@@ -132,42 +135,55 @@ function collaborationsConnues(sauf) {
 }
 /* Un même nom écrit autrement : accents, majuscules, espaces, ponctuation ou ordre des mots */
 const cleNom = v => motsDe(sansAccent(v).replace(/[^\p{L}\p{N}]+/gu, " ")).sort().join(" ");
-function nomsCollaborations() {
+/* Pour les tags, le pluriel compte aussi comme une variante */
+const cleTag = v => cleNom(v).split(" ").map(m => m.length > 3 ? m.replace(/[sx]$/, "") : m).sort().join(" ");
+const DOUBLONS = {
+  collab:{ box:"#doublons", mot:"nom", cle:cleNom, filtres:["collab", "collabArch"],
+    lire:t => (t.collaboration || "").trim() ? [t.collaboration] : [], champ:"collaboration",
+    poser:(t, de, vers) => { t.collaboration = vers; } },
+  tags:{ box:"#doublons-tags", mot:"tag", cle:cleTag, filtres:["tag", "tagArch"],
+    lire:t => t.tags || [], champ:"tags",
+    poser:(t, de, vers) => { t.tags = [...new Set(t.tags.map(x => de.includes(x) ? vers : x))]; } }
+};
+function valeursEmployees(d) {
   const n = new Map();
-  live().forEach(t => { const v = t.collaboration || ""; if (v.trim()) n.set(v, (n.get(v) || 0) + 1); });
+  live().forEach(t => d.lire(t).forEach(v => n.set(v, (n.get(v) || 0) + 1)));
   return [...n].map(([nom, nb]) => ({ nom, nb })).sort((a, b) => b.nb - a.nb || a.nom.localeCompare(b.nom, "fr"));
 }
-function doublonsCollaborations() {
+function chercherDoublons(d) {
   const g = new Map();
-  nomsCollaborations().forEach(x => { const k = cleNom(x.nom); if (k) g.set(k, (g.get(k) || []).concat(x)); });
+  valeursEmployees(d).forEach(x => { const k = d.cle(x.nom); if (k) g.set(k, (g.get(k) || []).concat(x)); });
   return [...g.values()].filter(l => l.length > 1);
 }
 /* lots : [{ de:[noms], vers }] — actives et archives, avec annulation */
-function reunirCollaborations(lots) {
-  const faits = [];
+function reunir(d, lots) {
+  const faits = new Map();
   lots.forEach(({ de, vers }) => live().forEach(t => {
-    if (t.collaboration === vers || !de.includes(t.collaboration)) return;
-    faits.push({ id:t.id, avant:t.collaboration, vers });
-    t.collaboration = vers; touch(t);
+    if (!d.lire(t).some(v => v !== vers && de.includes(v))) return;
+    if (!faits.has(t.id)) faits.set(t.id, { avant:t[d.champ] });
+    d.poser(t, de, vers); touch(t);
+    faits.get(t.id).apres = JSON.stringify(t[d.champ]);
   }));
-  if (!faits.length) return;
+  const n = faits.size;
+  if (!n) return;
   const suite = () => { save(); queueSync(); renderAll(); renderDoublons(); };
-  const filtre = { c:filters.collab, a:filters.collabArch };
-  lots.forEach(({ de, vers }) => ["collab", "collabArch"].forEach(k => { if (de.includes(filters[k])) filters[k] = vers; }));
+  const filtre = d.filtres.map(k => filters[k]);
+  lots.forEach(({ de, vers }) => d.filtres.forEach(k => { if (de.includes(filters[k])) filters[k] = vers; }));
   suite();
-  toast(`${P.s(faits.length, "tâche")} ${faits.length > 1 ? "renommées" : "renommée"}${lots.length === 1 ? ` : « ${lots[0].vers} »` : ""}.`, "ok", "Annuler", () => {
-    faits.forEach(f => {
-      const t = data.tasks.find(x => x.id === f.id);
-      if (t && t.collaboration === f.vers) { t.collaboration = f.avant; touch(t); }
+  toast(`${P.s(n, "tâche")} ${n > 1 ? "modifiées" : "modifiée"}${lots.length === 1 ? ` : « ${lots[0].vers} »` : ""}.`, "ok", "Annuler", () => {
+    faits.forEach((f, id) => {
+      const t = data.tasks.find(x => x.id === id);
+      if (t && JSON.stringify(t[d.champ]) === f.apres) { t[d.champ] = f.avant; touch(t); }
     });
-    filters.collab = filtre.c; filters.collabArch = filtre.a;
+    d.filtres.forEach((k, i) => { filters[k] = filtre[i]; });
     suite();
   });
 }
-function renderDoublons() {
-  const box = $("#doublons");
+function renderDoublons() { Object.values(DOUBLONS).forEach(blocDoublons); }
+function blocDoublons(d) {
+  const box = $(d.box), Mot = d.mot.replace(/^./, c => c.toUpperCase());
   box.textContent = "";
-  const noms = nomsCollaborations(), groupes = doublonsCollaborations();
+  const noms = valeursEmployees(d), groupes = chercherDoublons(d);
   const choixNom = (liste, label) => {
     const s = el("select", { "aria-label":label });
     liste.forEach(x => s.appendChild(el("option", { value:x.nom }, `${x.nom} (${x.nb})`)));
@@ -175,30 +191,30 @@ function renderDoublons() {
   };
   const lots = groupes.map(l => {
     const li = el("div", { class:"dbl" });
-    li.appendChild(el("p", {}, l.map(x => `« ${x.nom} »`).join(", ") + " · " + P.s(l.reduce((n, x) => n + x.nb, 0), "tâche")));
-    const s = choixNom(l, "Nom à garder"), b = el("button", { type:"button", class:"ghost-btn" }, "Réunir");
+    li.appendChild(el("p", {}, l.map(x => `« ${x.nom} »`).join(", ")));
+    const s = choixNom(l, Mot + " à garder"), b = el("button", { type:"button", class:"ghost-btn" }, "Réunir");
     const lot = () => ({ de:l.map(x => x.nom), vers:s.value });
-    b.addEventListener("click", () => reunirCollaborations([lot()]));
+    b.addEventListener("click", () => reunir(d, [lot()]));
     const act = el("div", { class:"dbl-act" });
     act.append(s, b); li.appendChild(act); box.appendChild(li);
     return lot;
   });
-  if (!lots.length) box.appendChild(el("p", { class:"cfg-note" }, "Aucun nom en double."));
+  if (!lots.length) box.appendChild(el("p", { class:"cfg-note" }, `Aucun ${d.mot} en double.`));
   if (lots.length > 1) {
     const b = el("button", { type:"button", class:"primary-btn" }, "Tout réunir");
-    b.addEventListener("click", () => reunirCollaborations(lots.map(f => f())));
+    b.addEventListener("click", () => reunir(d, lots.map(f => f())));
     box.appendChild(b);
   }
   if (noms.length > 1) {
-    const d = el("details", { class:"dbl-main" }), act = el("div", { class:"dbl-act" });
-    d.appendChild(el("summary", {}, "Remplacer un nom par un autre"));
-    const de = choixNom(noms, "Nom à remplacer"), vers = choixNom(noms, "Nouveau nom");
+    const det = el("details", { class:"dbl-main" }), act = el("div", { class:"dbl-act" });
+    det.appendChild(el("summary", {}, `Remplacer un ${d.mot} par un autre`));
+    const de = choixNom(noms, Mot + " à remplacer"), vers = choixNom(noms, "Nouveau " + d.mot);
     vers.selectedIndex = 0; de.selectedIndex = 1;
     const b = el("button", { type:"button", class:"ghost-btn" }, "Remplacer");
     const maj = () => { b.disabled = de.value === vers.value; };
     de.addEventListener("change", maj); vers.addEventListener("change", maj);
-    b.addEventListener("click", () => reunirCollaborations([{ de:[de.value], vers:vers.value }]));
-    act.append(de, el("span", {}, "par"), vers, b); d.appendChild(act); box.appendChild(d);
+    b.addEventListener("click", () => reunir(d, [{ de:[de.value], vers:vers.value }]));
+    act.append(de, el("span", {}, "par"), vers, b); det.appendChild(act); box.appendChild(det);
   }
 }
 function proposerCollaborations(input, id) {
@@ -2324,6 +2340,7 @@ function doPrint(mode, opts) {
    Rappels
    ============================================================ */
 function checkReminders() {
+  rappelBilan();
   if (!data.settings.reminders) return;
   const lead = Number(data.settings.lead);
   const today = todayISO();
@@ -2431,6 +2448,7 @@ function openCfg() {
   $("#cfg-dense").checked = data.settings.dense;
   $("#cfg-theme").value = data.settings.theme || "auto";
   $("#cfg-matin").checked = data.settings.matin !== false;
+  $("#cfg-bilan").checked = data.settings.bilanVendredi !== false;
   renderDoublons();
   updateNotifState();
   const bytes = new Blob([JSON.stringify(data)]).size;
@@ -4781,6 +4799,8 @@ function renderJour() {
   tete.append(el("h2", { class:"jour-titre" }, dateLongue(todayISO()).replace(/^./, c => c.toUpperCase())),
     el("p", { class:"psub" }, [P.s(j.auj.length, "échéance"), P.s(j.jalons.length, "jalon"), j.retards.length + " en retard"].join(" · ")));
   box.appendChild(tete);
+  const bilan = bilanAProposer();
+  if (bilan) box.appendChild(carteBilan(bilan));
 
   const section = (titre, liste, ligne, cls) => {
     if (!liste.length) return;
@@ -4792,7 +4812,7 @@ function renderJour() {
     s.append(h, ul);
     box.appendChild(s);
   };
-  section("En retard", j.retards, ligneJour, "is-late");
+  section("En retard", j.retards, t => ligneJour(t, true), "is-late");
   section("À rendre aujourd'hui", j.auj, ligneJour, "is-today");
   section("Jalons du jour", j.jalons, ({ t, j }) => {
     const li = el("li", { class:"jour-l" + (j.fait ? " is-fait" : ""), "data-id":t.id });
@@ -4822,7 +4842,13 @@ function renderJour() {
     }, "");
   }
 }
-function ligneJour(t) {
+/* Reports proposés : demain et lundi ; du vendredi au dimanche, lundi seulement */
+function reports() {
+  const today = todayISO(), j = dateDe(today).getDay();
+  const lundi = [ajoutJours(today, (8 - j) % 7 || 7), "Lundi"];
+  return j === 0 || j >= 5 ? [lundi] : [[ajoutJours(today, 1), "Demain"], lundi];
+}
+function ligneJour(t, retard) {
   const li = el("li", { class:"jour-l", "data-id":t.id });
   const ck = el("button", { type:"button", class:"check-box", "data-fin":t.id, title:"Archiver la tâche", "aria-label":"Archiver « " + (t.sujet || "cette tâche") + " »" });
   const c = el("div", { class:"jour-c" });
@@ -4843,11 +4869,63 @@ function ligneJour(t) {
     }));
     c.appendChild(p);
   } else if ((t.action || "").trim()) c.appendChild(el("p", { class:"jour-a" }, t.action));
+  if (retard) {
+    const rp = el("div", { class:"jour-rep", role:"group", "aria-label":"Reporter « " + (t.sujet || "cette tâche") + " »" });
+    rp.appendChild(el("span", {}, "Reporter :"));
+    reports().forEach(([iso, nom]) => rp.appendChild(el("button", { type:"button", "data-report":t.id, "data-date":iso, title:"Échéance au " + dateLongue(iso) }, nom.toLowerCase())));
+    c.appendChild(rp);
+  }
   li.append(ck, c, el("span", { class:relOf(t.echeance).cls }, relOf(t.echeance).label));
   return li;
 }
+/* N : du vendredi au dimanche, le bilan de la semaine et les REX qui restent à écrire */
+function bilanAProposer() {
+  const s = data.settings, j = new Date().getDay();
+  if (s.bilanVendredi === false || (j > 0 && j < 5)) return null;
+  const b = bilanSemaine(0);
+  return b.closes.length && s.bilanMasque !== b.du ? b : null;
+}
+function carteBilan(b) {
+  const s = el("section", { class:"panel jour-sec is-bilan", "aria-labelledby":"bilan-titre" });
+  const sans = b.closes.filter(t => !(t.rex || "").trim());
+  s.append(el("h3", { class:"ptitle", id:"bilan-titre" }, "Bilan de la semaine"),
+    el("p", { class:"psub" }, `${P.s(b.closes.length, "tâche terminée")} · ${sans.length ? sans.length + " REX à écrire" : b.closes.length > 1 ? "tous les REX sont écrits" : "REX écrit"}`));
+  if (sans.length) {
+    const ul = el("ul", { class:"bilan-rex" });
+    sans.forEach(t => {
+      const li = el("li");
+      li.appendChild(el("button", { type:"button", class:"link-btn", "data-open":t.id, title:"Écrire le REX" }, t.sujet || "Sans sujet"));
+      ul.appendChild(li);
+    });
+    s.appendChild(ul);
+  }
+  const act = el("div", { class:"bilan-act" });
+  const imp = el("button", { type:"button", class:"ghost-btn" }, "Imprimer le bilan");
+  imp.addEventListener("click", () => { exp.semaine.recul = "0"; openExport("semaine"); });
+  const mas = el("button", { type:"button", class:"link-btn" }, "Masquer cette semaine");
+  mas.addEventListener("click", () => { data.settings.bilanMasque = b.du; save(); renderJour(); });
+  act.append(imp, mas);
+  s.appendChild(act);
+  return s;
+}
+/* Hors de la vue « Aujourd'hui », un seul message par semaine */
+function rappelBilan() {
+  const b = bilanAProposer();
+  if (!b || data.settings.bilanRappele === b.du) return;
+  data.settings.bilanRappele = b.du; save();
+  if (view === "taches" && data.settings.vue === "jour") { if (!$(".is-bilan")) renderJour(); return; }
+  const n = b.closes.length - b.rex;
+  toast(`Bilan de la semaine : ${P.s(b.closes.length, "tâche terminée")}${n ? `, ${n} REX à écrire` : ""}.`, "ok", "Voir", () => { setView("taches"); setVue("jour"); });
+}
 function wireJour() {
   $("#jour-board").addEventListener("click", e => {
+    const r = e.target.closest("[data-report]");
+    if (r) {
+      deplacerEcheance(r.dataset.report, r.dataset.date);
+      const s = $("#jour-board [data-report]");
+      if (s) s.focus();
+      return;
+    }
     const f = e.target.closest("[data-fin]"), o = e.target.closest("[data-open]");
     if (f) archiveTask(f.dataset.fin, f);
     else if (o) openSheet(o.dataset.open);
@@ -5126,6 +5204,7 @@ function wire() {
     save(); applyTheme();
   });
   $("#cfg-theme").addEventListener("change", e => { data.settings.theme = e.target.value; save(); applyTheme(); });
+  $("#cfg-bilan").addEventListener("change", e => { data.settings.bilanVendredi = e.target.checked; save(); if (data.settings.vue === "jour") renderJour(); });
   $("#cfg-matin").addEventListener("change", e => { data.settings.matin = e.target.checked; save(); });
   $("#synth-close").addEventListener("click", closeSynth);
   $("#synth-print").addEventListener("click", () => doPrint("synthese"));
