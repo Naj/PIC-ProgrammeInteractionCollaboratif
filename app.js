@@ -34,6 +34,8 @@ const DEFAULT_SETTINGS = {
   bilanVendredi:true,    // du vendredi au dimanche : proposer le bilan de la semaine
   bilanRappele:"",       // lundi de la dernière semaine rappelée
   bilanMasque:"",        // lundi de la semaine masquée
+  anneeRappelee:"",      // dernière année dont le bilan a été rappelé, en janvier
+  anneeMasquee:"",       // année dont la carte de bilan est masquée
   rappelSauv:true,       // sans synchronisation : proposer un export quand le dernier date de plus de 30 jours
   sauvegardeLe:"",       // dernier export JSON complet, sur cet appareil
   sauvRappelLe:"",       // dernier jour où l'export a été proposé
@@ -684,28 +686,36 @@ function renderTable() {
 /* ---------- Sélection multiple ----------
    selection : null hors du mode, sinon les identifiants cochés. Seules les lignes affichées comptent. */
 let selection = null, dernierCoche = null;
-const lignesAffichees = () => { const f = data.settings.closedGroups || {}; return filteredActives().filter(t => !f[t.statut || "en-cours"]); };
+const lignesAffichees = () => { if (view === "archives") return filteredArchives(); const f = data.settings.closedGroups || {}; return filteredActives().filter(t => !f[t.statut || "en-cours"]); };
 const selectionnees = () => selection ? lignesAffichees().filter(t => selection.has(t.id)) : [];
 function modeSelection(on) {
-  if (on && (data.settings.vue || "liste") !== "liste") setVue("liste");
+  const arch = view === "archives";
+  if (on && !arch && (data.settings.vue || "liste") !== "liste") setVue("liste");
   selection = on ? new Set() : null; dernierCoche = null;
-  renderTable();
-  if (on) { const c = $(".sel-box"); if (c) c.focus({ preventScroll:true }); } else $("#btn-selection").focus({ preventScroll:true });
+  if (arch) renderArchives(); else renderTable();
+  const c = (on && $((arch ? "#rex-list" : "#body-taches") + " .sel-box")) || $(arch ? "#btn-sel-arch" : "#btn-selection");
+  c.focus({ preventScroll:true });
 }
 function cocherLigne(id, jusque) {
-  const on = !selection.has(id), ids = $$("#body-taches tr.row").map(x => x.dataset.id);
+  const lignes = $$(view === "archives" ? "#rex-list .rex-card" : "#body-taches tr.row");
+  const on = !selection.has(id), ids = lignes.map(x => x.dataset.id);
   const a = jusque ? ids.indexOf(dernierCoche) : -1, b = ids.indexOf(id);
   (a < 0 ? [id] : ids.slice(Math.min(a, b), Math.max(a, b) + 1)).forEach(x => { if (on) selection.add(x); else selection.delete(x); });
   dernierCoche = id;
-  $$("#body-taches tr.row").forEach(tr => { const c = selection.has(tr.dataset.id); tr.classList.toggle("is-sel", c); $(".sel-box", tr).checked = c; });
+  lignes.forEach(tr => { const c = selection.has(tr.dataset.id); tr.classList.toggle("is-sel", c); $(".sel-box", tr).checked = c; });
   renderBarreSelection();
 }
 function renderBarreSelection() {
-  const bar = $("#sel-barre"), ici = !!selection && view === "taches" && (data.settings.vue || "liste") === "liste";
+  const bar = $("#sel-barre"), arch = view === "archives";
+  const ici = !!selection && (arch || (view === "taches" && (data.settings.vue || "liste") === "liste"));
   document.body.classList.toggle("is-selection", ici);
-  $("#btn-selection").setAttribute("aria-pressed", String(!!selection));
+  ["#btn-selection", "#btn-sel-arch"].forEach(x => $(x).setAttribute("aria-pressed", String(!!selection)));
   bar.hidden = !ici;
   if (!ici) return;
+  /* Une tâche terminée n'a plus ni statut ni échéance à changer */
+  ["#sel-statut", "#sel-duo-date"].forEach(x => { $(x).hidden = arch; });
+  $("#sel-archiver").textContent = arch ? "Réactiver" : "Archiver";
+  $("#sel-collab-ok").textContent = arch ? "Appliquer" : "Confier";
   const l = selectionnees(), n = l.length, tout = lignesAffichees().length;
   $("#sel-n").textContent = n ? `${P.s(n, "tâche")} ${n > 1 ? "sélectionnées" : "sélectionnée"}` : "Cochez des tâches";
   $("#sel-tout").textContent = n && n === tout ? "Tout décocher" : `Tout cocher (${tout})`;
@@ -739,12 +749,12 @@ function modifierSelection(modifier, dire, seconde) {
 }
 function wireSelection() {
   window.addEventListener("resize", () => { if (selection) renderBarreSelection(); });
-  $("#btn-selection").addEventListener("click", () => modeSelection(!selection));
+  ["#btn-selection", "#btn-sel-arch"].forEach(x => $(x).addEventListener("click", () => modeSelection(!selection)));
   $("#sel-fin").addEventListener("click", () => modeSelection(false));
   $("#sel-tout").addEventListener("click", () => {
     const l = lignesAffichees(), plein = l.every(t => selection.has(t.id));
     selection = new Set(plein ? [] : l.map(t => t.id));
-    renderTable();
+    if (view === "archives") renderArchives(); else renderTable();
   });
   $("#sel-statut").addEventListener("change", e => {
     const st = e.target.value;
@@ -783,6 +793,10 @@ function wireSelection() {
   $("#sel-collab-ok").addEventListener("click", confier);
   $("#sel-collab").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); confier(); } });
   $("#sel-archiver").addEventListener("click", e => {
+    if (view === "archives") {
+      modifierSelection(t => { t.archived = false; delete t.archivedAt; }, l => l.length > 1 ? "réactivées" : "réactivée");
+      return;
+    }
     let suites = 0;
     burst(e.currentTarget.getBoundingClientRect()); ding();
     const l = modifierSelection(t => { if (clore(t)) suites++; },
@@ -2093,6 +2107,12 @@ function renderArchives() {
     /* Colonne principale : le REX */
     const main = el("div", { class:"rex-main" });
     const top = el("div", { class:"rex-top" });
+    if (selection) {
+      const ck = el("input", { type:"checkbox", class:"sel-box", "aria-label":"Sélectionner « " + (t.sujet || "cette tâche") + " »" });
+      ck.checked = selection.has(t.id);
+      card.classList.toggle("is-sel", ck.checked);
+      top.appendChild(ck);
+    }
     const h = el("h3", { class:"rex-sujet" });
     h.appendChild(el("button", { type:"button", "data-act":"open" }, t.sujet || "Sans sujet"));
     const links = el("div", { class:"rex-links" });
@@ -2129,6 +2149,7 @@ function renderArchives() {
     card.appendChild(main);
     box.appendChild(card);
   });
+  if (view === "archives") renderBarreSelection();
 }
 function leadTime(t) {
   if (!t.date || !t.archivedAt) return null;
@@ -5701,7 +5722,9 @@ function renderJour() {
     el("p", { class:"psub" }, [P.s(j.auj.length, "échéance"), P.s(j.jalons.length, "jalon"), j.retards.length + " en retard"].join(" · ")));
   box.appendChild(tete);
   const bilan = bilanAProposer();
-  if (bilan) box.appendChild(carteBilan(bilan));
+  if (bilan) box.appendChild(carteSemaine(bilan));
+  const annee = anneeAProposer();
+  if (annee) box.appendChild(carteAnnee(annee));
 
   const section = (titre, liste, ligne, cls) => {
     if (!liste.length) return;
@@ -5797,14 +5820,23 @@ function bilanAProposer() {
   const b = bilanSemaine(0);
   return b.closes.length && s.bilanMasque !== b.du ? b : null;
 }
-function carteBilan(b) {
-  const s = el("section", { class:"panel jour-sec is-bilan", "aria-labelledby":"bilan-titre" });
-  const sans = b.closes.filter(t => !(t.rex || "").trim());
-  s.append(el("h3", { class:"ptitle", id:"bilan-titre" }, "Bilan de la semaine"),
-    el("p", { class:"psub" }, `${P.s(b.closes.length, "tâche terminée")} · ${sans.length ? sans.length + " REX à écrire" : b.closes.length > 1 ? "tous les REX sont écrits" : "REX écrit"}`));
+/* En janvier, le bilan de l'année qui vient de finir */
+function anneeAProposer() {
+  const s = data.settings, auj = todayISO();
+  if (s.bilanVendredi === false || auj.slice(5, 7) !== "01") return null;
+  const b = bilanAnnee(Number(auj.slice(0, 4)) - 1);
+  return b.closes.length && s.anneeMasquee !== String(b.annee) ? b : null;
+}
+const REX_CARTE = 6;
+function carteBilan(id, titre, closes, imprimer, masquer, direMasquer) {
+  const s = el("section", { class:"panel jour-sec is-bilan", "aria-labelledby":id });
+  const sans = closes.filter(t => !(t.rex || "").trim());
+  s.append(el("h3", { class:"ptitle", id }, titre),
+    el("p", { class:"psub" }, `${P.s(closes.length, "tâche terminée")} · ${sans.length ? sans.length + " REX à écrire" : closes.length > 1 ? "tous les REX sont écrits" : "REX écrit"}`));
   if (sans.length) {
     const ul = el("ul", { class:"bilan-rex" });
-    sans.forEach(t => {
+    /* Une de plus tient à la place du lien « Voir les… » */
+    sans.slice(0, sans.length > REX_CARTE + 1 ? REX_CARTE : sans.length).forEach(t => {
       const li = el("li");
       li.appendChild(el("button", { type:"button", class:"link-btn", "data-open":t.id, title:"Écrire le REX" }, t.sujet || "Sans sujet"));
       ul.appendChild(li);
@@ -5813,19 +5845,42 @@ function carteBilan(b) {
   }
   const act = el("div", { class:"bilan-act" });
   const imp = el("button", { type:"button", class:"ghost-btn" }, "Imprimer le bilan");
-  imp.addEventListener("click", () => { exp.semaine.recul = "0"; openExport("semaine"); });
-  const mas = el("button", { type:"button", class:"link-btn" }, "Masquer cette semaine");
-  mas.addEventListener("click", () => { data.settings.bilanMasque = b.du; save(); renderJour(); });
-  act.append(imp, mas);
+  imp.addEventListener("click", imprimer);
+  act.appendChild(imp);
+  if (sans.length > REX_CARTE + 1) {
+    const tous = el("button", { type:"button", class:"link-btn" }, "Voir tous les REX à écrire");
+    tous.addEventListener("click", () => {
+      Object.assign(filters, { qArch:"", collabArch:"", tagArch:"", rexTodo:true });
+      $("#q-arch").value = ""; refreshCounters(); setView("archives");
+    });
+    act.appendChild(tous);
+  }
+  const mas = el("button", { type:"button", class:"link-btn" }, direMasquer);
+  mas.addEventListener("click", () => { masquer(); save(); renderJour(); });
+  act.appendChild(mas);
   s.appendChild(act);
   return s;
 }
-/* Hors de la vue « Aujourd'hui », un seul message par semaine */
+const carteSemaine = b => carteBilan("bilan-titre", "Bilan de la semaine", b.closes,
+  () => { exp.semaine.recul = "0"; openExport("semaine"); }, () => { data.settings.bilanMasque = b.du; }, "Masquer cette semaine");
+const carteAnnee = b => carteBilan("annee-titre", "Bilan de l'année " + b.annee, b.closes.slice().sort((x, y) => String(y.archivedAt).localeCompare(String(x.archivedAt))),
+  () => { exp.annee.annee = String(b.annee); openExport("annee"); }, () => { data.settings.anneeMasquee = String(b.annee); }, "Masquer");
+/* Hors de la vue « Aujourd'hui », un seul message par semaine, et un seul par an */
 function rappelBilan() {
+  /* Une fiche ou une fenêtre ouverte : le message couvrirait ses boutons, il attend la minute suivante */
+  if (["#sheet-backdrop", "#cfg-backdrop", "#export-backdrop", "#synth-backdrop"].some(x => !$(x).hidden)) return;
+  const an = anneeAProposer();
+  if (an && data.settings.anneeRappelee !== String(an.annee)) {
+    data.settings.anneeRappelee = String(an.annee); save();
+    if (view === "taches" && data.settings.vue === "jour") { if (!$("#annee-titre")) renderJour(); return; }
+    const n = an.closes.length - an.rex.length;
+    toast(`Bilan de l'année ${an.annee} : ${P.s(an.closes.length, "tâche terminée")}${n ? `, ${n} REX à écrire` : ""}.`, "ok", "Voir", () => { setView("taches"); setVue("jour"); });
+    return;
+  }
   const b = bilanAProposer();
   if (!b || data.settings.bilanRappele === b.du) return;
   data.settings.bilanRappele = b.du; save();
-  if (view === "taches" && data.settings.vue === "jour") { if (!$(".is-bilan")) renderJour(); return; }
+  if (view === "taches" && data.settings.vue === "jour") { if (!$("#bilan-titre")) renderJour(); return; }
   const n = b.closes.length - b.rex;
   toast(`Bilan de la semaine : ${P.s(b.closes.length, "tâche terminée")}${n ? `, ${n} REX à écrire` : ""}.`, "ok", "Voir", () => { setView("taches"); setVue("jour"); });
 }
@@ -5977,8 +6032,9 @@ function majBoutonsVue() {
 }
 
 function setView(v) {
+  const quitte = selection && v !== view;
   view = v;
-  if (selection && v !== "taches") { selection = null; renderTable(); }
+  if (quitte) { selection = null; renderTable(); }
   $$(".tab").forEach(t => {
     const on = t.dataset.view === v;
     t.classList.toggle("is-active", on);
@@ -6098,6 +6154,7 @@ function wire() {
   $("#rex-list").addEventListener("click", e => {
     const card = e.target.closest(".rex-card");
     const act = e.target.closest("[data-act]");
+    if (card && selection) { cocherLigne(card.dataset.id, e.shiftKey); return; }
     if (!card || !act) return;
     if (act.dataset.act === "open") openSheet(card.dataset.id);
     else if (act.dataset.act === "restore") restoreTask(card.dataset.id);

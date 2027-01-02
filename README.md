@@ -7,6 +7,17 @@ des fichiers statiques déposés à la racine, prêts pour Cloudflare Pages.
 
 ---
 
+## Nouveautés — sélection dans les archives, bilan annuel en janvier (janvier 2027, v36)
+
+- **Sélection multiple dans les archives** : le même bouton que dans la liste, à droite des filtres. On coche des fiches, puis on
+  ajoute ou retire un tag, on change la collaboration, on réactive ou on supprime. Seules les fiches affichées sont modifiées,
+  et chaque action s'annule en une fois.
+- **Bilan de l'année en janvier** : la vue *Aujourd'hui* affiche une carte avec les REX encore à écrire et le bouton pour imprimer
+  le bilan. Ailleurs, un seul message par an. La carte se masque, et le réglage du bilan de la semaine vaut aussi pour elle.
+- Sur téléphone, les messages ne couvrent plus le bouton *Créer la tâche* d'une fiche ouverte.
+
+Fichiers modifiés : `app.js`, `index.html`, `styles.css`, `sw.js` (cache v36), `README.md`. Aucune donnée à migrer.
+
 ## Nouveautés — bilan de l'année, archiver ou supprimer plusieurs tâches (janvier 2027, v35)
 
 - **Bilan de l'année** (*Exporter et imprimer*, ou le bouton du tableau de bord) : tâches terminées et créées, part terminée à
