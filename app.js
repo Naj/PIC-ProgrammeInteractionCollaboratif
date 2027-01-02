@@ -679,10 +679,12 @@ function duplicateTask(id) {
   }
 }
 
-function archiveTask(id, sourceEl) {
+function archiveTask(id, sourceEl, depuis) {
+  /* depuis : position du bouton quand l'archivage part d'une fiche déjà refermée */
   const t = data.tasks.find(x => x.id === id);
   if (!t) return;
-  if (sourceEl) { sourceEl.classList.add("is-on"); burst(sourceEl); }
+  if (sourceEl) sourceEl.classList.add("is-on");
+  if (sourceEl || depuis) burst(depuis || sourceEl.getBoundingClientRect());
   ding();
   const tr = $(`tr[data-id="${id}"]`);
   const finish = () => {
@@ -747,10 +749,10 @@ function undo() {
   lastUndo = null;
 }
 
-/* Éclat de squares Orange à l'archivage */
-function burst(anchor) {
+/* Éclats à l'archivage : cubes en volume, ou carrés plats si le poste ne suit pas */
+function burst(r) {
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  const r = anchor.getBoundingClientRect();
+  if (window.TAFIntro3D && window.TAFIntro3D.burst(r.left + r.width / 2, r.top + r.height / 2)) return;
   const wrap = el("div", { class:"burst" });
   wrap.style.left = (r.left + r.width / 2) + "px";
   wrap.style.top = (r.top + r.height / 2) + "px";
@@ -4264,7 +4266,10 @@ function wire() {
   $("#sheet-duplicate").addEventListener("click", () => {
     const id = sheetId; closeSheet(); duplicateTask(id);
   });
-  $("#sheet-archive").addEventListener("click", () => { const id = sheetId; closeSheet(); archiveTask(id); });
+  $("#sheet-archive").addEventListener("click", e => {
+    const id = sheetId, depuis = e.currentTarget.getBoundingClientRect();
+    closeSheet(); archiveTask(id, null, depuis);
+  });
   $("#sheet-restore").addEventListener("click", () => { const id = sheetId; closeSheet(); restoreTask(id); });
   $("#sheet-delete").addEventListener("click", () => {
     const id = sheetId;
@@ -4522,6 +4527,9 @@ function boot() {
     if (data.sync.enabled) { writeSpaceForWorker(); syncNow(true); }
     configurerCaptures();
     checkReminders();
+    /* Éclats 3D préparés pendant un temps mort, pour que la première tâche terminée n'attende pas */
+    if (window.TAFIntro3D && !matchMedia("(prefers-reduced-motion: reduce)").matches)
+      (window.requestIdleCallback || (f => setTimeout(f, 800)))(() => window.TAFIntro3D.prepare());
   });
 
   setInterval(checkReminders, 60000);

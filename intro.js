@@ -19,11 +19,13 @@ const GRID = [[-1,-1],[0,-1],[1,-1],[-1,0],[0,0],[1,0],[-1,1],[0,1],[1,1]];
 /* ============================================================
    Boîte à outils sonore
    ============================================================ */
-function makeKit(ctx, out) {
-  const t0 = ctx.currentTime + 0.06;
+function makeKit(ctx, out, offset) {
+  /* offset : secondes d'ouverture déjà écoulées quand le son arrive en retard */
+  const late = offset || 0, t0 = ctx.currentTime + 0.06 - late;
 
   /* Note simple, enveloppe exponentielle */
   function tone(at, freq, dur, type, peak, glideTo) {
+    if (at < late) return;                   // note déjà passée
     const o = ctx.createOscillator(), g = ctx.createGain();
     o.type = type || "sine";
     o.frequency.setValueAtTime(freq, t0 + at);
@@ -72,7 +74,7 @@ function score(k) {
 /* ============================================================
    Scène
    ============================================================ */
-function build() {
+function build(is3D) {
   const root = document.createElement("div");
   root.className = "intro";
   root.id = "intro";
@@ -80,9 +82,10 @@ function build() {
   root.setAttribute("aria-label", "Ouverture de TAF");
 
   root.innerHTML =
+    (is3D ? '<canvas class="intro-3d" aria-hidden="true"></canvas>' : '') +
     '<div class="intro-stage">' +
-      '<div class="intro-grid"></div>' +
-      '<div class="intro-mark"><span class="intro-mark-sq"></span><span class="intro-mark-txt">TAF</span></div>' +
+      (is3D ? '' : '<div class="intro-grid"></div>' +
+      '<div class="intro-mark"><span class="intro-mark-sq"></span><span class="intro-mark-txt">TAF</span></div>') +
       '<h1 class="intro-title"><span>Travail à Faire</span></h1>' +
       '<ul class="intro-words">' +
         '<li style="--d:5.20s">Suivre</li>' +
@@ -96,6 +99,7 @@ function build() {
     '<button class="intro-skip" type="button">Passer</button>' +
     '<button class="intro-sound" type="button" hidden>Activer le son</button>';
 
+  if (is3D) { root.classList.add("is-3d"); return root; }
   const grid = root.querySelector(".intro-grid");
   GRID.forEach(([cx, cy], i) => {
     const s = document.createElement("span");
@@ -111,14 +115,22 @@ function build() {
 /* ============================================================
    Lecture
    ============================================================ */
-function startScore(volume) {
+function startScore(since) {
   let ctx;
   try { ctx = new (window.AudioContext || window.webkitAudioContext)(); }
   catch (e) { return null; }
   const master = ctx.createGain();
-  master.gain.value = volume == null ? 0.62 : volume;
+  master.gain.value = 0.62;
   master.connect(ctx.destination);
-  score(makeKit(ctx, master));
+  /* Tant que le navigateur bloque le son, on n'écrit aucune note : au réveil,
+     la partition reprend à l'instant exact où en est l'image. */
+  let written = false;
+  const write = () => {
+    if (written || ctx.state !== "running") return;
+    written = true;
+    score(makeKit(ctx, master, Math.max(0, (performance.now() - since) / 1000)));
+  };
+  ctx.onstatechange = write; write();
   return { ctx, master };
 }
 
@@ -132,11 +144,40 @@ function stopScore(audio, immediate) {
 
 function play(opts) {
   const withSound = !opts || opts.sound !== false;
-  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const reduced = (opts && opts.mode === "fixe") ||
+    (!(opts && opts.mode === "3d") && matchMedia("(prefers-reduced-motion: reduce)").matches);
 
   return new Promise(resolve => {
-    const root = build();
+    /* mode : "auto" (3D si le poste suit), "3d" (forcée) ou "2d" */
+    const mode = (opts && opts.mode) || "auto";
+    let root = null, scene = null, raf = 0;
+    if (!reduced && mode !== "2d" && window.TAFIntro3D) {
+      root = build(true);
+      document.body.appendChild(root);
+      try { scene = window.TAFIntro3D.create(root.querySelector(".intro-3d"), { force: mode === "3d" }); }
+      catch (e) { scene = null; }
+      root.remove();                         // remis en place plus bas : image et textes partent ensemble
+    }
+    if (!scene) root = build(false);
     document.body.appendChild(root);
+    const since = performance.now();
+    if (scene) run3D();
+
+    function run3D() {
+      let n = 0, slow = 0, last = since, shown = false;
+      (function frame(now) {
+        now = Math.max(now || since, since);
+        const t = (now - since) / 1000, dt = now - last; last = now;
+        if (++n > 3 && n < 40 && dt > 34 && ++slow === 8) scene.lighten();
+        root.style.setProperty("--k", scene.scale());
+        if (t >= scene.COVER) {
+          if (!shown) { shown = true; root.classList.add("is-reveal"); }   // l'orange s'écarte sur l'application
+          return;
+        }
+        scene.draw(t);
+        raf = requestAnimationFrame(frame);
+      })(since);
+    }
     document.body.classList.add("intro-open");
     if (reduced) root.classList.add("is-reduced");
 
@@ -144,7 +185,7 @@ function play(opts) {
     let audio = null, done = false;
 
     if (withSound) {
-      audio = startScore();
+      audio = startScore(since);
       if (audio && audio.ctx.state === "suspended") {
         soundBtn.hidden = false;
         audio.ctx.resume().then(() => { soundBtn.hidden = true; }).catch(() => {});
@@ -157,8 +198,10 @@ function play(opts) {
       clearTimeout(timer);
       window.removeEventListener("keydown", onKey);
       stopScore(audio);
+      cancelAnimationFrame(raf);
       root.classList.add("is-closing");
       setTimeout(() => {
+        if (scene) scene.free();
         root.remove();
         document.body.classList.remove("intro-open");
         resolve();
