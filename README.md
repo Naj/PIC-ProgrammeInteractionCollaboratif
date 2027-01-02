@@ -13,6 +13,9 @@ Le bouton **Passer** réagissait au clic mais restait invisible pendant l'ouvert
 **Activer le son** et le sigle **TAF** du carré orange. Une animation commune avait été perdue lors de la
 refonte d'octobre 2026 ; elle est rétablie. Fichiers modifiés : `styles.css`, `sw.js` (cache v20), `README.md`.
 
+Complément (cache v21) : l'accent du « À » de *Travail à Faire* n'est plus rogné et, quand l'appareil demande
+de réduire les animations, l'image fixe d'ouverture n'empile plus ses textes sur le logo.
+
 ## Nouveautés — jalons, statut par glisser-déposer, ligne de charge (janvier 2027)
 
 **Jalons**
