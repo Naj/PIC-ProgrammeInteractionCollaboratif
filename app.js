@@ -42,6 +42,8 @@ const DEFAULT_SETTINGS = {
   calArchives:false,     // calendrier : afficher les tâches archivées
   friseArchives:false,   // frise : afficher les tâches archivées
   friseCharge:true,      // frise : ligne de charge (tâches ouvertes par semaine)
+  couleurs:"orange",     // orange | jaune | rouge | vert — toujours avec le noir
+  cfgSection:"apparence", // section des réglages ouverte en dernier
   theme:"auto",          // auto | clair | sombre
   ficheDetails:false,    // nouvelle tâche : détails dépliés
   closedGroups:{}        // groupes de statut repliés dans la liste
@@ -58,14 +60,15 @@ function taskDefaults() {
     jalons:[],           // [{id,titre,date,fait}] — dates clés affichées sur la frise
     etapes:[],           // [{id,titre,fait}] — étapes à cocher, dans l'ordre
     comments:[],         // [{id,texte,at,updatedAt}] — stocké localement, sync par D1
+    reports:0,           // nombre de fois où l'échéance a été repoussée
     shareToken:null      // token de partage lecture seule
   };
 }
 
 /* Statuts disponibles */
 const STATUTS = {
-  "en-cours":   { label:"En cours",   pluriel:"En cours",   color:"var(--o-orange)",    railCls:"st-encours" },
-  "en-attente": { label:"En attente", pluriel:"En attente", color:"var(--o-yellow)",    railCls:"st-attente" },
+  "en-cours":   { label:"En cours",   pluriel:"En cours",   color:"var(--brand)",    railCls:"st-encours" },
+  "en-attente": { label:"En attente", pluriel:"En attente", color:"var(--signal)",    railCls:"st-attente" },
   "bloquee":    { label:"Bloquée",    pluriel:"Bloquées",   color:"var(--st-bloquee)",  railCls:"st-bloquee" },
   "deleguee":   { label:"Déléguée",   pluriel:"Déléguées",  color:"var(--st-deleguee)", railCls:"st-deleguee"}
 };
@@ -179,7 +182,7 @@ function reunir(d, lots) {
     suite();
   });
 }
-function renderDoublons() { Object.values(DOUBLONS).forEach(blocDoublons); }
+function renderDoublons() { Object.values(DOUBLONS).forEach(blocDoublons); majEtatsCfg(); }
 function blocDoublons(d) {
   const box = $(d.box), Mot = d.mot.replace(/^./, c => c.toUpperCase());
   box.textContent = "";
@@ -550,6 +553,8 @@ function rowFor(t, i) {
       cell.appendChild(el("span", { class:"sujet-link" }, t.sujet || "Sans sujet"));
       const meta = el("div", { class:"sujet-meta" });
       (t.tags || []).forEach(tg => meta.appendChild(el("span", { class:tagCls(tg) }, tg)));
+      const rep = mentionReports(t);
+      if (rep) meta.appendChild(rep);
       if (t.date && !visCols().some(x => x.key === "date")) meta.appendChild(el("span", { class:"sujet-date" }, "créée le " + frDate(t.date)));
       if (PJ() && aDesPJ(t)) meta.appendChild(PJ().piecesJointes.indicateurs(t));
       const ou = trouveDans(t, filters.q, [t.sujet, ...(t.tags || []), ...visCols().map(x => cellValue(t, x))].join(" "));
@@ -787,7 +792,9 @@ function openEditorFor(id, key) {
   function commit(moveNext) {
     const v = input.value.trim();
     if (v !== (task[key] || "")) {
+      const avant = task[key];
       task[key] = v;
+      if (key === "echeance") compterReport(task, avant);
       touch(task);
       save(); queueSync();
     }
@@ -860,6 +867,7 @@ function duplicateTask(id) {
     etapes: copierEtapes(src),
     captures: [],            // recopiées juste après, avec leurs propres identifiants
     notifiedFor: undefined,
+    reports: 0,
     createdAt: now,
     updatedAt: now
   };
@@ -899,7 +907,7 @@ function archiveTask(id, sourceEl, depuis) {
   if (t.recurrence && t.recurrence.freq) {
     const next = { ...t, id:uid(), archived:false, archivedAt:undefined,
                    rex:"", score:null, comments:[], linkedTo:[],
-                   liens:copierLiens(t.liens), captures:[], etapes:copierEtapes(t), notifiedFor:undefined,
+                   liens:copierLiens(t.liens), captures:[], etapes:copierEtapes(t), notifiedFor:undefined, reports:0,
                    createdAt:new Date().toISOString(), updatedAt:new Date().toISOString() };
     const base = t.echeance || todayISO();
     const suivante = echeanceSuivante(base, t.recurrence);
@@ -1041,7 +1049,7 @@ function burst(r) {
   const wrap = el("div", { class:"burst" });
   wrap.style.left = (r.left + r.width / 2) + "px";
   wrap.style.top = (r.top + r.height / 2) + "px";
-  const palette = ["#50BE87", "#FF7900", "#4BB4E6", "#FFD200", "#0A6E31"];
+  const palette = [PCOUL.marque, "#FFFFFF", "#000000", PCOUL.marque, "#8F8F8F"];
   for (let i = 0; i < 12; i++) {
     const p = el("i");
     const ang = (Math.PI * 2 * i) / 12 + Math.random();
@@ -1078,6 +1086,13 @@ function ding() {
    Panneau détail
    ============================================================ */
 let sheetId = null, sheetIsNew = false;
+let echeanceOuverte = null;      // { id, echeance } à l'ouverture de la fiche : un report se compte à la fermeture
+function cloreEcheance() {
+  const o = echeanceOuverte, t = o && data.tasks.find(x => x.id === o.id);
+  echeanceOuverte = null;
+  if (!t || t.archived || t.deleted || !o.echeance || !(t.echeance > o.echeance)) return;
+  compterReport(t, o.echeance); touch(t); save(); queueSync();
+}
 let ouvrirPlus = null;                   // déplie les détails d'une nouvelle tâche
 let sheetPJ = null, sheetRex = null;     // modules montés dans la fiche ouverte
 
@@ -1114,13 +1129,15 @@ function openSheet(id, opts) {
   if (!t) return;
   fermerRex();
   demonterPJ();
+  cloreEcheance();
   sheetId = id;
   sheetIsNew = !!(opts && opts.isNew);
+  echeanceOuverte = sheetIsNew ? null : { id, echeance:t.echeance };
   $("#sheet-eyebrow").textContent = sheetIsNew
     ? "Nouvelle tâche"
     : t.archived
       ? "Archivée le " + frDate(jourClos(t)) + " · REX"
-      : "Tâche · créée le " + frDate(t.date || String(t.createdAt || "").slice(0, 10));
+      : "Tâche · créée le " + frDate(t.date || String(t.createdAt || "").slice(0, 10)) + (t.reports ? ` · reportée ${t.reports} fois` : "");
   $("#sheet-title").textContent = t.sujet || "Nouvelle tâche";
 
   const body = $("#sheet-body");
@@ -1493,6 +1510,7 @@ function closeSheet() {
   if (etapeEnAttente) { etapeEnAttente(); etapeEnAttente = null; }
   majSimilaires = null;
   demonterPJ();
+  cloreEcheance();
   $("#sheet-backdrop").hidden = true;
   document.body.style.overflow = "";
   sheetId = null;
@@ -1741,12 +1759,22 @@ function countUp(node, target) {
 }
 
 /* ============================================================
-   Impression — documents à la charte Orange
+   Impression — documents aux couleurs choisies
    Chaque document : en-tête (carré TAF, titre, « by Majin »), filet
    orange, contenu, pied de page. Les couleurs et les fonds sont
    imprimés (print-color-adjust), quel que soit le réglage du navigateur.
    ============================================================ */
-const PCOUL = { "en-cours":"#FF7900", "en-attente":"#FFD200", "bloquee":"#492191", "deleguee":"#085EBD", "archivee":"#50BE87" };
+const PCOUL = { "en-cours":"#FF7900", "en-attente":"#FFD200", "bloquee":"#492191", "deleguee":"#085EBD", "archivee":"#50BE87", marque:"#FF7900", retard:"#FF7900", signal:"#FFD200" };
+/* Jeu de couleurs : les valeurs vivent dans styles.css, les documents les relisent ici */
+const COULEURS = { orange:"Orange et noir", jaune:"Jaune et noir", rouge:"Rouge et noir", vert:"Vert et noir" };
+function lireCouleurs() {
+  const st = getComputedStyle(document.documentElement), v = k => st.getPropertyValue(k).trim();
+  if (!v("--brand")) return;
+  PCOUL.marque = PCOUL["en-cours"] = v("--brand");
+  PCOUL.signal = PCOUL["en-attente"] = v("--signal");
+  PCOUL.retard = v("--late");
+  PCOUL.archivee = v("--arch");
+}
 const P = {
   head(titre, sous) {
     return `<header class="pd-head">
@@ -1816,7 +1844,7 @@ function buildPrintListe(area, mode, opts) {
     if (c.type === "score") return `<td>${P.etoiles(t.score)}</td>`;
     return `<td class="${c.type === "long" || c.key === "objectif" ? "pd-long" : ""}">${esc(cellValue(t, c))}</td>`;
   };
-  const rail = t => arch ? PCOUL.archivee : ({ late:"#FF7900", today:"#FFD200", soon:"#4BB4E6" }[(relOf(t.echeance) || {}).k] || "transparent");
+  const rail = t => arch ? PCOUL.archivee : ({ late:PCOUL.retard, today:PCOUL.signal, soon:"#4BB4E6" }[(relOf(t.echeance) || {}).k] || "transparent");
   const ligne = t => `<tr><td class="pd-ck" style="box-shadow:inset 3pt 0 0 ${rail(t)}"><span class="pd-box${arch ? " is-done" : ""}"></span></td>${pc.map(c => cell(t, c)).join("")}</tr>`;
 
   let rows;
@@ -1875,8 +1903,8 @@ function buildPrintBoard(opts) {
 
   /* Horizon des échéances */
   const between = (lo, hi) => a.filter(t => { const d = daysUntil(t.echeance); return d !== null && d >= lo && d <= hi; }).length;
-  const horizon = [["En retard", late.length, "#FF7900"], ["Sous 7 jours", soon.length, "#FF7900"], ["8 à 30 jours", between(8, 30), "#FF7900"],
-    ["Plus de 30 jours", a.filter(t => { const d = daysUntil(t.echeance); return d !== null && d > 30; }).length, "#FF7900"],
+  const horizon = [["En retard", late.length, PCOUL.retard], ["Sous 7 jours", soon.length, PCOUL.marque], ["8 à 30 jours", between(8, 30), PCOUL.marque],
+    ["Plus de 30 jours", a.filter(t => { const d = daysUntil(t.echeance); return d !== null && d > 30; }).length, PCOUL.marque],
     ["Sans date", a.filter(t => !t.echeance).length, "#8F8F8F"]];
   const hMax = Math.max(1, ...horizon.map(h => h[1]));
 
@@ -1905,8 +1933,8 @@ function buildPrintBoard(opts) {
          <div class="pd-vlab">${months.map(m => `<span>${esc(m.name)}</span>`).join("")}</div></section>
        <section class="pd-panel"><h3>Horizon des échéances</h3>${horizon.map(([l, n, c]) => hrow(l, n, [[n / hMax * 100, c]])).join("")}</section>
        <section class="pd-panel"><h3>Top des collaborations</h3>${
-         top.length ? top.map(([n, v]) => hrow(n, v.total, [[v.ouvertes / tMax * 100, "#FF7900"], [v.closes / tMax * 100, "#50BE87"]])).join("") +
-           `<div class="pd-legend"><span><i style="background:#FF7900"></i>En cours</span><span><i style="background:#50BE87"></i>Archivées</span></div>`
+         top.length ? top.map(([n, v]) => hrow(n, v.total, [[v.ouvertes / tMax * 100, PCOUL.marque], [v.closes / tMax * 100, PCOUL.archivee]])).join("") +
+           `<div class="pd-legend"><span><i style="background:${PCOUL.marque}"></i>En cours</span><span><i style="background:${PCOUL.archivee}"></i>Archivées</span></div>`
          : `<p class="pd-muted">Aucune collaboration renseignée.</p>`}</section>
      </div>` +
     ((o.prochaines || o.points) ? `<div class="${o.prochaines && o.points ? "pd-grid2" : ""}">` +
@@ -2422,7 +2450,23 @@ function toast(msg, kind, actionLabel, action) {
 /* ============================================================
    Réglages
    ============================================================ */
-function openCfg() {
+/* Un mot d'état par section, lisible sans l'ouvrir */
+function majEtatsCfg() {
+  const s = data.settings, n = chercherDoublons(DOUBLONS.collab).length + chercherDoublons(DOUBLONS.tags).length;
+  const etats = {
+    apparence: COULEURS[s.couleurs] || COULEURS.orange,
+    colonnes: `${visCols().length} sur ${cols().length}`,
+    rappels: s.reminders ? "Activés" : "Coupés",
+    synchro: data.sync.enabled ? "Activée" : "Sur cet appareil",
+    partage: data.sync.shareToken ? "Lien actif" : "",
+    doublons: n ? n + " à réunir" : "Aucun",
+    donnees: P.s(live().length, "tâche")
+  };
+  $$(".cfg-block").forEach(b => { $(".cfg-etat", b).textContent = etats[b.dataset.cfg] || ""; });
+}
+function openCfg(section) {
+  const ouverte = typeof section === "string" ? section : data.settings.cfgSection;
+  $$(".cfg-block").forEach(b => { b.open = b.dataset.cfg === ouverte; });
   const ul = $("#col-list");
   ul.innerHTML = "";
   cols().forEach(c => {
@@ -2450,6 +2494,8 @@ function openCfg() {
   $("#cfg-matin").checked = data.settings.matin !== false;
   $("#cfg-bilan").checked = data.settings.bilanVendredi !== false;
   renderDoublons();
+  $$("#cfg-couleurs input").forEach(i => { i.checked = i.value === (COULEURS[data.settings.couleurs] ? data.settings.couleurs : "orange"); });
+  majEtatsCfg();
   updateNotifState();
   const bytes = new Blob([JSON.stringify(data)]).size;
   $("#storage-state").textContent = `${live().length} tâche(s) · ${(bytes / 1024).toFixed(1)} Ko dans ce navigateur.`;
@@ -2460,6 +2506,7 @@ function renderSyncBlock() {
   const on = data.sync.enabled;
   $("#sync-form").hidden = on;
   $("#sync-active").hidden = !on;
+  majEtatsCfg();
   $("#sync-fingerprint").textContent = on ? data.sync.space.slice(0, 8) : "";
   setSyncState(on ? (data.sync.lastAt ? "ok" : "pending") : "off");
 }
@@ -3105,7 +3152,7 @@ function renderReadOnly(tasks, cols) {
       <div class="logo-square"><span>TAF</span></div>
       <div class="head-titles">
         <h1>Travail à Faire</h1>
-        <p class="head-sub" style="color:var(--o-yellow)">Vue en lecture seule</p>
+        <p class="head-sub" style="color:var(--signal)">Vue en lecture seule</p>
       </div>
       <div class="majin-block">by Majin</div>
     </div></header>
@@ -3611,7 +3658,7 @@ function renderExport() {
     fmtWrap.appendChild(el("span", { class:"fmt-chip" }, FL[exp.fmt] + (exp.fmt === "pdf" ? " · " + formatPage : "")));
   }
   const NOTES = {
-    pdf:"Couleurs de la charte Orange, imprimées telles quelles. Pour un fichier, choisissez « Enregistrer au format PDF » dans la fenêtre d'impression.",
+    pdf:"Les couleurs choisies dans les réglages sont imprimées telles quelles. Pour un fichier, choisissez « Enregistrer au format PDF » dans la fenêtre d'impression.",
     csv:"Point-virgule, accents conservés : s'ouvre directement dans Excel.",
     json:"Pour sauvegarder, changer d'appareil ou repartir de zéro sans rien perdre."
   };
@@ -3790,7 +3837,7 @@ function apercuDoc(k) {
     if (o.notes && notes().length) corps += `<div class="pv-notes"></div>`;
   } else if (k === "jour") {
     const j = duJour(exp.jour.filtres ? filteredActives() : actives());
-    [["#FF7900", j.retards.length], ["#FFD200", j.auj.length], ["#000000", j.jalons.length]].forEach(([c, n]) => {
+    [[PCOUL.retard, j.retards.length], [PCOUL.signal, j.auj.length], ["#000000", j.jalons.length]].forEach(([c, n]) => {
       if (!n) return;
       corps += `<div class="pv-grp"><i style="background:${c}"></i><span></span></div>`;
       for (let i = 0; i < Math.min(n, 4); i++) corps += ligne(55 + (i * 17) % 40, true);
@@ -3799,7 +3846,7 @@ function apercuDoc(k) {
   } else if (k === "semaine") {
     const o = exp.semaine, b = bilanSemaine(Number(o.recul));
     corps = `<div class="pv-kpis pv-k4">${"<i></i>".repeat(4)}</div>`;
-    [["#50BE87", b.closes.length], ["#FF7900", o.retards ? b.retards.length : 0], ["#000000", o.suite ? b.suite.length : 0]].forEach(([c, n]) => {
+    [[PCOUL.archivee, b.closes.length], [PCOUL.retard, o.retards ? b.retards.length : 0], ["#000000", o.suite ? b.suite.length : 0]].forEach(([c, n]) => {
       if (!n) return;
       corps += `<div class="pv-grp"><i style="background:${c}"></i><span></span></div>`;
       for (let i = 0; i < Math.min(n, 4); i++) corps += ligne(55 + (i * 17) % 40);
@@ -3814,7 +3861,7 @@ function apercuDoc(k) {
     const src = exp.cal.filtres ? filteredActives() : actives();
     const parJour = {};
     src.filter(t => t.echeance).forEach(t => (parJour[t.echeance] = parJour[t.echeance] || []).push(PCOUL[t.statut || "en-cours"]));
-    if (exp.cal.jalons) src.forEach(t => jalonsDe(t).forEach(j => (parJour[j.date] = parJour[j.date] || []).unshift(j.fait ? "#50BE87" : "#000000")));
+    if (exp.cal.jalons) src.forEach(t => jalonsDe(t).forEach(j => (parJour[j.date] = parJour[j.date] || []).unshift(j.fait ? PCOUL.archivee : "#000000")));
     if (exp.cal.archives) archived().forEach(t => (parJour[jourClos(t)] = parJour[jourClos(t)] || []).push(PCOUL.archivee));
     let g = `<div class="pv-cal">`;
     for (let i = 0; i < sem * 7; i++) {
@@ -3835,7 +3882,7 @@ function apercuDoc(k) {
       const l = 4 + (i * 13) % 30, w = 18 + (i * 23) % 45;
       r += `<div class="pv-frow"><span class="pv-flab"></span><span class="pv-ftrack"><i style="left:${l}%;width:${w}%;background:${t.echeance ? PCOUL[st] : "transparent"};${t.echeance ? "" : "box-shadow:inset 0 0 0 1px " + PCOUL[st]}"></i>${exp.frise.jalons && jalonsDe(t).length ? `<b style="left:${l + w / 2}%"></b>` : ""}</span></div>`;
     });
-    if (exp.frise.archives) r += `<div class="pv-frow"><span class="pv-flab"></span><span class="pv-ftrack"><i style="left:2%;width:30%;background:#50BE87"></i></span></div>`;
+    if (exp.frise.archives) r += `<div class="pv-frow"><span class="pv-flab"></span><span class="pv-ftrack"><i style="left:2%;width:30%;background:${PCOUL.archivee}"></i></span></div>`;
     corps = r + `</div>` + (exp.frise.charge && src.length ? `<div class="pv-charge">${[30, 45, 60, 85, 100, 70, 40, 25].map(h => `<i${h === 100 ? ' class="is-pic"' : ""} style="height:${h}%"></i>`).join("")}</div>` : "");
   } else if (k === "bord") {
     corps = `<div class="pv-kpis">${["", "is-late", "", "is-blocked", "", "is-rate"].map(c => `<i class="${c}"></i>`).join("")}</div>
@@ -3900,9 +3947,15 @@ function themeEffectif() {
 }
 function applyTheme() {
   const th = themeEffectif();
+  const c = COULEURS[data.settings.couleurs] ? data.settings.couleurs : "orange";
   document.documentElement.setAttribute("data-theme", th);
+  document.documentElement.setAttribute("data-couleurs", c);
+  lireCouleurs();
+  const ico = $('link[rel="icon"]');
+  if (ico) ico.href = c === "orange" ? "favicon.svg" : "data:image/svg+xml," + encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path d="M0 0h64v64H0z"/><path fill="${PCOUL.marque}" d="M8 8h22v22H8zM34 34h22v22H34z"/><path fill="#fff" d="M34 8h22v22H34zM8 34h22v22H8z"/></svg>`);
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute("content", th === "dark" ? "#000000" : "#FF7900");
+  if (meta) meta.setAttribute("content", th === "dark" ? "#000000" : PCOUL.marque);
   const b = $("#btn-theme");
   if (b) {
     const lib = th === "dark" ? "Passer en mode clair" : "Passer en mode sombre";
@@ -3936,15 +3989,37 @@ function archivesFiltrees() {
     (!filters.collab || (t.collaboration || "") === filters.collab) &&
     (!filters.tag || (t.tags || []).includes(filters.tag)));
 }
+/* Un report : une échéance déjà posée, repoussée plus tard. Le compteur suit la tâche. */
+function compterReport(t, avant) {
+  if (avant && t.echeance && t.echeance > avant) t.reports = (t.reports || 0) + 1;
+}
+function mentionReports(t) {
+  const n = t.reports || 0;
+  return n ? el("span", { class:"reports" + (n > 2 ? " is-fort" : ""), title:"Nombre de fois où l'échéance a été repoussée" }, `reportée ${n} fois`) : null;
+}
+/* Tous les retards affichés d'un coup, avec une seule annulation */
+function reporterTout(liste, iso) {
+  const avant = liste.map(t => ({ id:t.id, echeance:t.echeance, reports:t.reports }));
+  liste.forEach(t => { const a = t.echeance; t.echeance = iso; t.notifiedFor = undefined; compterReport(t, a); touch(t); });
+  const suite = () => { save(); queueSync(); renderView(); renderBoard(); };
+  suite();
+  toast(`${P.s(liste.length, "tâche")} ${liste.length > 1 ? "reportées" : "reportée"} au ${frDate(iso)}.`, "ok", "Annuler", () => {
+    avant.forEach(a => {
+      const t = data.tasks.find(x => x.id === a.id);
+      if (t && !t.archived && t.echeance === iso) { t.echeance = a.echeance; t.reports = a.reports; touch(t); }
+    });
+    suite();
+  });
+}
 /* Changement d'échéance par glisser-déposer, avec annulation */
 function deplacerEcheance(id, iso) {
   const t = data.tasks.find(x => x.id === id);
   if (!t || t.archived || t.echeance === iso) return;
-  const avant = t.echeance || "";
-  t.echeance = iso; t.notifiedFor = undefined;
+  const avant = t.echeance || "", reports = t.reports;
+  t.echeance = iso; t.notifiedFor = undefined; compterReport(t, avant);
   touch(t); save(); queueSync(); renderView(); renderBoard();
   toast(`« ${t.sujet || "Tâche"} » : échéance le ${frDate(iso)}.`, "ok", "Annuler", () => {
-    t.echeance = avant; touch(t); save(); queueSync(); renderView(); renderBoard();
+    t.echeance = avant; t.reports = reports; touch(t); save(); queueSync(); renderView(); renderBoard();
   });
 }
 
@@ -4021,14 +4096,14 @@ function svgCharge(sem, min, PX, W, H, today) {
 function decalerTache(id, jours) {
   const t = data.tasks.find(x => x.id === id);
   if (!t || t.archived || !t.echeance || !jours) return;
-  const avant = { date:t.date, echeance:t.echeance, jalons:t.jalons };
+  const avant = { date:t.date, echeance:t.echeance, jalons:t.jalons, reports:t.reports };
   t.date = ajoutJours(debutTache(t), jours);
-  t.echeance = ajoutJours(t.echeance, jours);
+  t.echeance = ajoutJours(t.echeance, jours); compterReport(t, avant.echeance);
   t.jalons = (t.jalons || []).map(j => j.fait || !j.date ? j : { ...j, date: ajoutJours(j.date, jours) });
   t.notifiedFor = undefined;
   touch(t); save(); queueSync(); renderView(); renderBoard();
   toast(`« ${t.sujet || "Tâche"} » décalée de ${jours > 0 ? "+" : ""}${jours} j : du ${frDate(t.date)} au ${frDate(t.echeance)}.`, "ok", "Annuler", () => {
-    t.date = avant.date; t.echeance = avant.echeance; t.jalons = avant.jalons; touch(t); save(); queueSync(); renderView(); renderBoard();
+    t.date = avant.date; t.echeance = avant.echeance; t.jalons = avant.jalons; t.reports = avant.reports; touch(t); save(); queueSync(); renderView(); renderBoard();
   });
 }
 
@@ -4118,7 +4193,7 @@ function renderCalendrier() {
         items.slice(0, 4).forEach(it => {
           const d = el("i");
           if (it.j) d.className = "is-jalon" + (it.j.fait ? " is-fait" : "");
-          else d.style.background = it.arch ? "var(--o-green)" : STATUTS[it.t.statut || "en-cours"].color;
+          else d.style.background = it.arch ? "var(--arch)" : STATUTS[it.t.statut || "en-cours"].color;
           dots.appendChild(d);
         });
         cell.appendChild(dots);
@@ -4190,7 +4265,7 @@ function puceCalendrier(it, today) {
     title:(t.sujet || "Sans sujet") + (t.collaboration ? " · " + t.collaboration : "") +
           (it.arch ? " · archivée" : " · " + STATUTS[st].label + (late ? " · en retard" : ""))
   });
-  b.style.setProperty("--chip", it.arch ? "var(--o-green)" : STATUTS[st].color);
+  b.style.setProperty("--chip", it.arch ? "var(--arch)" : STATUTS[st].color);
   b.appendChild(el("span", { class:"cal-chip-t" }, t.sujet || "Sans sujet"));
   return b;
 }
@@ -4199,7 +4274,7 @@ function ligneCalendrier(t, arch, today, glissable) {
   const li = el("li");
   const b = el("button", { type:"button", class:"cal-line", "data-open":t.id, draggable: glissable ? "true" : "false" });
   const sq = el("span", { class:"grp-sq", "aria-hidden":"true" });
-  sq.style.background = arch ? "var(--o-green)" : STATUTS[t.statut || "en-cours"].color;
+  sq.style.background = arch ? "var(--arch)" : STATUTS[t.statut || "en-cours"].color;
   const txt = el("span", { class:"cal-line-t" });
   txt.append(el("span", { class:"cal-line-s" }, t.sujet || "Sans sujet"),
              el("span", { class:"cal-line-c" }, [t.collaboration, arch ? "archivée" : STATUTS[t.statut || "en-cours"].label].filter(Boolean).join(" · ")));
@@ -4318,7 +4393,7 @@ function renderFrise() {
   })).filter(g => g.items.length || !filters.statut);   // un groupe vide reste une zone de dépôt
   if (data.settings.friseArchives) {
     const ar = archivesFiltrees().map(t => barre(t, true));
-    if (ar.length) groupes.push({ k:"archives", label:"Archivées", color:"var(--o-green)", items:ar });
+    if (ar.length) groupes.push({ k:"archives", label:"Archivées", color:"var(--arch)", items:ar });
   }
   /* Dans chaque groupe : par échéance, les « sans date » à la fin */
   groupes.forEach(g => g.items.sort((a, b) => (a.ech || a.fin || "9999").localeCompare(b.ech || b.fin || "9999") || a.deb.localeCompare(b.deb)));
@@ -4462,7 +4537,7 @@ function renderFrise() {
         "aria-label": tip + (mobile ? ". " + (b.ech ? "Alt et flèches gauche ou droite pour décaler la tâche, " : "") + "Alt et flèches haut ou bas pour changer le statut, Entrée pour valider." : "") });
       bx.style.left = x(b.deb) + "px";
       bx.style.width = Math.max(PX, x(b.fin) + PX - x(b.deb)) + "px";
-      bx.style.setProperty("--bar", b.arch ? "var(--o-green)" : g.color);
+      bx.style.setProperty("--bar", b.arch ? "var(--arch)" : g.color);
       if (av && parseFloat(bx.style.width) >= 24) {
         const pr = el("span", { class:"fr-prog", "aria-hidden":"true" });
         pr.style.setProperty("--p", Math.round(av.n / av.sur * 100) + "%");
@@ -4809,7 +4884,16 @@ function renderJour() {
     h.appendChild(el("span", { class:"jour-n" }, String(liste.length)));
     const ul = el("ul", { class:"jour-list" });
     liste.forEach(x => ul.appendChild(ligne(x)));
-    s.append(h, ul);
+    if (cls === "is-late" && liste.length > 1) {
+      const tete = el("div", { class:"jour-tete" }), rp = el("div", { class:"jour-rep", role:"group", "aria-label":"Reporter tous les retards affichés" });
+      rp.appendChild(el("span", {}, "Tout reporter :"));
+      reports().forEach(([iso, nom]) => {
+        const b = el("button", { type:"button", "data-tout":iso, title:`${liste.length} échéances au ${dateLongue(iso)}` }, nom.toLowerCase());
+        b.addEventListener("click", () => reporterTout(liste, iso));
+        rp.appendChild(b);
+      });
+      tete.append(h, rp); s.append(tete, ul);
+    } else s.append(h, ul);
     box.appendChild(s);
   };
   section("En retard", j.retards, t => ligneJour(t, true), "is-late");
@@ -4856,8 +4940,9 @@ function ligneJour(t, retard) {
   m.append(el("span", { class:"statut-badge badge-" + (t.statut || "en-cours") }, STATUTS[t.statut || "en-cours"].label));
   if (t.collaboration) m.append(el("span", {}, t.collaboration));
   (t.tags || []).forEach(tg => m.appendChild(el("span", { class:tagCls(tg) }, tg)));
-  const etp = pastilleEtapes(t);
+  const etp = pastilleEtapes(t), rep = mentionReports(t);
   if (etp) m.appendChild(etp);
+  if (rep) m.appendChild(rep);
   c.append(el("button", { type:"button", class:"jour-s", "data-open":t.id }, t.sujet || "Sans sujet"), m);
   const e = prochaineEtape(t);
   if (e) {
@@ -5007,8 +5092,8 @@ function wire() {
     if (e.target.dataset.act === "new-from-empty") newTask();
   });
   $("#btn-print").addEventListener("click", () => openExport(docParDefaut()));
-  $("#btn-columns").addEventListener("click", openCfg);
-  $("#btn-settings").addEventListener("click", openCfg);
+  $("#btn-columns").addEventListener("click", () => openCfg("colonnes"));
+  $("#btn-settings").addEventListener("click", () => openCfg());
 
   /* Filtres */
   let qTimer;
@@ -5179,7 +5264,7 @@ function wire() {
   });
   $("#btn-sync-off").addEventListener("click", () => { disableSync(); renderSyncBlock(); });
   $("#btn-sync-now").addEventListener("click", () => syncNow(false));
-  $("#sync-dot").addEventListener("click", () => { data.sync.enabled ? syncNow(false) : openCfg(); });
+  $("#sync-dot").addEventListener("click", () => { data.sync.enabled ? syncNow(false) : openCfg("synchro"); });
   $("#cfg-space").addEventListener("keydown", e => { if (e.key === "Enter") $("#btn-sync-on").click(); });
 
   /* Rappels poussés */
@@ -5204,6 +5289,13 @@ function wire() {
     save(); applyTheme();
   });
   $("#cfg-theme").addEventListener("change", e => { data.settings.theme = e.target.value; save(); applyTheme(); });
+  $("#cfg-couleurs").addEventListener("change", e => { data.settings.couleurs = e.target.value; save(); applyTheme(); });
+  $$(".cfg-block").forEach(b => b.addEventListener("toggle", () => {
+    if (!b.open || $("#cfg-backdrop").hidden) return;
+    $$(".cfg-block").forEach(x => { if (x !== b) x.open = false; });      // navigateurs sans <details name>
+    if (data.settings.cfgSection !== b.dataset.cfg) { data.settings.cfgSection = b.dataset.cfg; save(); }
+  }));
+  $("#cfg").addEventListener("change", () => majEtatsCfg());
   $("#cfg-bilan").addEventListener("change", e => { data.settings.bilanVendredi = e.target.checked; save(); if (data.settings.vue === "jour") renderJour(); });
   $("#cfg-matin").addEventListener("change", e => { data.settings.matin = e.target.checked; save(); });
   $("#synth-close").addEventListener("click", closeSynth);

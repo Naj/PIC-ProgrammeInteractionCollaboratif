@@ -15,7 +15,8 @@
 /* Thème avant le premier rendu : évite un éclair blanc en mode sombre */
 (function () {
   try {
-    var s = (JSON.parse(localStorage.getItem("pic-majin:v1") || "{}").settings || {}).theme || "auto";
+    var r = JSON.parse(localStorage.getItem("pic-majin:v1") || "{}").settings || {}, s = r.theme || "auto";
+    document.documentElement.setAttribute("data-couleurs", r.couleurs || "orange");
     var dark = s === "sombre" || (s === "auto" && window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches);
     document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
   } catch (e) {}
@@ -212,51 +213,51 @@
 <div class="sheet-backdrop" id="cfg-backdrop" hidden>
   <aside class="sheet" id="cfg" role="dialog" aria-modal="true" aria-labelledby="cfg-title">
     <header class="sheet-head">
-      <div><p class="sheet-eyebrow">Réglages</p><h2 id="cfg-title">Colonnes, rappels et données</h2></div>
+      <div><p class="sheet-eyebrow">Réglages</p><h2 id="cfg-title">Personnaliser TAF</h2></div>
       <button class="icon-btn" id="cfg-close" aria-label="Fermer">✕</button>
     </header>
     <div class="sheet-body">
-      <section class="cfg-block">
-        <h3>Colonnes du tableau</h3>
+      <details class="cfg-block" name="reglages" data-cfg="apparence">
+        <summary><h3>Apparence</h3><span class="cfg-etat"></span></summary>
+        <div class="cfg-corps">
+        <fieldset class="coul-choix" id="cfg-couleurs">
+          <legend>Couleurs</legend>
+          <label class="coul"><input type="radio" name="couleurs" value="orange"><i style="--c:#FF7900" aria-hidden="true"></i>Orange et noir</label>
+          <label class="coul"><input type="radio" name="couleurs" value="jaune"><i style="--c:#FFD200" aria-hidden="true"></i>Jaune et noir</label>
+          <label class="coul"><input type="radio" name="couleurs" value="rouge"><i style="--c:#FF4B3E" aria-hidden="true"></i>Rouge et noir</label>
+          <label class="coul"><input type="radio" name="couleurs" value="vert"><i style="--c:#50BE87" aria-hidden="true"></i>Vert et noir</label>
+        </fieldset>
+        <label class="field-row"><span>Mode</span>
+          <select id="cfg-theme">
+            <option value="auto">Comme le système</option>
+            <option value="clair">Mode clair</option>
+            <option value="sombre">Mode sombre</option>
+          </select>
+        </label>
+        <label class="switch-row"><input type="checkbox" id="cfg-dense"><span>Affichage compact</span></label>
+        <label class="switch-row"><input type="checkbox" id="cfg-intro"><span>Ouverture animée au lancement</span></label>
+        <label class="switch-row"><input type="checkbox" id="cfg-introson"><span>Marimba à l'ouverture</span></label>
+        <div class="cfg-actions"><button class="ghost-btn" id="btn-intro-replay">Revoir l'ouverture</button></div>
+        </div>
+      </details>
+      <details class="cfg-block" name="reglages" data-cfg="colonnes">
+        <summary><h3>Colonnes du tableau</h3><span class="cfg-etat"></span></summary>
+        <div class="cfg-corps">
         <p class="cfg-note">Renommez un intitulé, ou décochez pour le masquer à l'écran et à l'impression.</p>
         <ul class="col-list" id="col-list"></ul>
-      </section>
-      <section class="cfg-block">
-        <h3>Noms et tags en double</h3>
-        <p class="cfg-note">Un même nom ou un même tag écrit de plusieurs façons, dans les tâches et les archives. Choisissez celui à garder ; le nombre de tâches est entre parenthèses.</p>
-        <h4 class="cfg-sub">Collaborations</h4>
-        <div class="doublons" id="doublons"></div>
-        <h4 class="cfg-sub">Tags</h4>
-        <div class="doublons" id="doublons-tags"></div>
-      </section>
-      <section class="cfg-block">
-        <h3>Synchronisation</h3>
-        <p class="cfg-note">Un même code d'espace sur plusieurs appareils, et tout se retrouve. Le code ne quitte jamais votre navigateur : seule son empreinte est envoyée.</p>
-        <div id="sync-form">
-          <label class="field-row">
-            <span>Code d'espace</span>
-            <input type="password" id="cfg-space" placeholder="8 caractères minimum" autocomplete="off">
-          </label>
-          <div class="cfg-actions"><button class="primary-btn" id="btn-sync-on">Activer la synchronisation</button></div>
         </div>
-        <div id="sync-active" hidden>
-          <p class="cfg-note">Espace <code id="sync-fingerprint"></code> · <span id="sync-state"></span></p>
-          <p class="cfg-note" id="captures-state"></p>
-          <div class="cfg-actions">
-            <button class="ghost-btn" id="btn-sync-now">Synchroniser maintenant</button>
-            <button class="danger-btn" id="btn-sync-off">Désactiver</button>
-          </div>
+      </details>
+      <details class="cfg-block" name="reglages" data-cfg="confort">
+        <summary><h3>Confort</h3><span class="cfg-etat"></span></summary>
+        <div class="cfg-corps">
+        <label class="switch-row"><input type="checkbox" id="cfg-sound"><span>Son de validation à l'archivage</span></label>
+        <label class="switch-row"><input type="checkbox" id="cfg-matin"><span>Ouvrir sur « Aujourd'hui » la première fois de la journée</span></label>
+        <label class="switch-row"><input type="checkbox" id="cfg-rex"><span>Proposer d'écrire le REX quand je coche une tâche</span></label>
         </div>
-        <p class="cfg-note">Perdu votre code ? Il est irrécupérable : notez-le dans votre gestionnaire de mots de passe.</p>
-      </section>
-      <section class="cfg-block">
-        <h3>Partage en lecture seule</h3>
-        <div id="share-panel">
-          <button class="ghost-btn" id="btn-share-open">Gérer le lien de partage</button>
-        </div>
-      </section>
-      <section class="cfg-block">
-        <h3>Rappels</h3>
+      </details>
+      <details class="cfg-block" name="reglages" data-cfg="rappels">
+        <summary><h3>Rappels</h3><span class="cfg-etat"></span></summary>
+        <div class="cfg-corps">
         <label class="switch-row">
           <input type="checkbox" id="cfg-reminders">
           <span>Me prévenir avant une échéance ou un jalon</span>
@@ -280,26 +281,51 @@
           <button class="ghost-btn" id="btn-push-on">Activer les rappels poussés</button>
           <button class="danger-btn" id="btn-push-off" hidden>Désactiver</button>
         </div>
-      </section>
-      <section class="cfg-block">
-        <h3>Confort</h3>
-        <label class="switch-row"><input type="checkbox" id="cfg-sound"><span>Son de validation à l'archivage</span></label>
-        <label class="switch-row"><input type="checkbox" id="cfg-matin"><span>Ouvrir sur « Aujourd'hui » la première fois de la journée</span></label>
-        <label class="switch-row"><input type="checkbox" id="cfg-rex"><span>Proposer d'écrire le REX quand je coche une tâche</span></label>
-        <label class="field-row"><span>Apparence</span>
-          <select id="cfg-theme">
-            <option value="auto">Comme le système</option>
-            <option value="clair">Mode clair</option>
-            <option value="sombre">Mode sombre</option>
-          </select>
-        </label>
-        <label class="switch-row"><input type="checkbox" id="cfg-dense"><span>Affichage compact</span></label>
-        <label class="switch-row"><input type="checkbox" id="cfg-intro"><span>Ouverture animée au lancement</span></label>
-        <label class="switch-row"><input type="checkbox" id="cfg-introson"><span>Marimba à l'ouverture</span></label>
-        <div class="cfg-actions"><button class="ghost-btn" id="btn-intro-replay">Revoir l'ouverture</button></div>
-      </section>
-      <section class="cfg-block">
-        <h3>Mes données</h3>
+        </div>
+      </details>
+      <details class="cfg-block" name="reglages" data-cfg="synchro">
+        <summary><h3>Synchronisation</h3><span class="cfg-etat"></span></summary>
+        <div class="cfg-corps">
+        <p class="cfg-note">Un même code d'espace sur plusieurs appareils, et tout se retrouve. Le code ne quitte jamais votre navigateur : seule son empreinte est envoyée.</p>
+        <div id="sync-form">
+          <label class="field-row">
+            <span>Code d'espace</span>
+            <input type="password" id="cfg-space" placeholder="8 caractères minimum" autocomplete="off">
+          </label>
+          <div class="cfg-actions"><button class="primary-btn" id="btn-sync-on">Activer la synchronisation</button></div>
+        </div>
+        <div id="sync-active" hidden>
+          <p class="cfg-note">Espace <code id="sync-fingerprint"></code> · <span id="sync-state"></span></p>
+          <p class="cfg-note" id="captures-state"></p>
+          <div class="cfg-actions">
+            <button class="ghost-btn" id="btn-sync-now">Synchroniser maintenant</button>
+            <button class="danger-btn" id="btn-sync-off">Désactiver</button>
+          </div>
+        </div>
+        <p class="cfg-note">Perdu votre code ? Il est irrécupérable : notez-le dans votre gestionnaire de mots de passe.</p>
+        </div>
+      </details>
+      <details class="cfg-block" name="reglages" data-cfg="partage">
+        <summary><h3>Partage en lecture seule</h3><span class="cfg-etat"></span></summary>
+        <div class="cfg-corps">
+        <div id="share-panel">
+          <button class="ghost-btn" id="btn-share-open">Gérer le lien de partage</button>
+        </div>
+        </div>
+      </details>
+      <details class="cfg-block" name="reglages" data-cfg="doublons">
+        <summary><h3>Noms et tags en double</h3><span class="cfg-etat"></span></summary>
+        <div class="cfg-corps">
+        <p class="cfg-note">Un même nom ou un même tag écrit de plusieurs façons, dans les tâches et les archives. Choisissez celui à garder ; le nombre de tâches est entre parenthèses.</p>
+        <h4 class="cfg-sub">Collaborations</h4>
+        <div class="doublons" id="doublons"></div>
+        <h4 class="cfg-sub">Tags</h4>
+        <div class="doublons" id="doublons-tags"></div>
+        </div>
+      </details>
+      <details class="cfg-block" name="reglages" data-cfg="donnees">
+        <summary><h3>Mes données</h3><span class="cfg-etat"></span></summary>
+        <div class="cfg-corps">
         <p class="cfg-note">Tout est stocké dans ce navigateur. Exportez pour sauvegarder ou changer d'appareil : l'export JSON peut emporter les captures d'écran, l'import les restaure.</p>
         <div class="cfg-actions">
           <button class="primary-btn" id="cfg-export-open">Exporter et imprimer…</button>
@@ -315,7 +341,8 @@
           <button class="primary-btn" id="cfg-modele">Télécharger le modèle CSV</button>
         </div>
         <p class="cfg-note" id="storage-state"></p>
-      </section>
+        </div>
+      </details>
     </div>
     <footer class="sheet-foot">
       <button class="danger-btn" id="cfg-reset">Tout effacer</button>
