@@ -1656,3 +1656,46 @@ body:has(#export-backdrop:not([hidden])) .toast-stack{bottom:auto;top:16px}
 .plus-btn b::before{content:"+";display:inline-block;width:16px}
 .plus-btn[aria-expanded="true"] b::before{content:"–"}
 .plus-btn small{font-size:12px;line-height:16px;color:var(--text-2);padding-left:16px}
+
+/* ============ v25 : vue « Aujourd'hui », étapes dans la liste, collaborations connues ============ */
+.jour-wrap{display:none}
+body[data-vue="jour"] .jour-wrap{display:flex;flex-direction:column;gap:16px}
+body[data-vue="jour"] .table-scroll,body[data-vue="jour"] .hint,body[data-vue="jour"] #btn-columns{display:none}
+.jour-titre{margin:0;font-size:24px;line-height:30px}
+.jour-sec{gap:8px;border-top:4px solid var(--line)}
+.jour-sec.is-late{border-top-color:var(--o-orange)}
+.jour-sec.is-today{border-top-color:var(--o-yellow)}
+.jour-sec.is-jalons{border-top-color:var(--strong)}
+.jour-n{font-weight:400;color:var(--text-2)}
+.jour-list{list-style:none;margin:0;padding:0}
+.jour-l{display:flex;align-items:flex-start;gap:14px;padding:12px 0;border-top:1px solid var(--line)}
+.jour-l:first-child{border-top:0}
+.jour-l > .check-box,.jour-l > input,.jour-l > .rel{flex:none}
+.jour-c{flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:4px}
+.jour-s{font-size:16px;line-height:22px;font-weight:700;color:var(--text);text-align:left;overflow-wrap:anywhere}
+.jour-s:hover{text-decoration:underline}
+.jour-l.is-fait .jour-s{color:var(--text-2);text-decoration:line-through;text-decoration-color:var(--o-green)}
+.jour-m{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;line-height:18px;color:var(--text-2)}
+.jour-a{margin:0;font-size:14px;line-height:20px}
+.jour-etape{margin-top:4px;padding-left:10px;box-shadow:inset 3px 0 0 var(--o-green)}
+.jour-vide{margin:0;padding:24px;border:1px solid var(--line);font-weight:700}
+.etp-case{display:flex;align-items:flex-start;gap:8px;padding:4px 0;font-size:14px;line-height:20px;cursor:pointer;overflow-wrap:anywhere}
+.etp-case input{flex:none}
+.etp-case.is-fait span{color:var(--text-2);text-decoration:line-through;text-decoration-color:var(--o-green)}
+.etp-zone{padding:0 16px 10px}
+.etp-btn{display:inline-flex;align-items:center;gap:6px;padding:3px 0;color:var(--text)}
+.etp-btn:hover .etp-pill{color:var(--text)}
+.etp-fl{font-size:12px;line-height:16px;color:var(--text-2)}
+.etp-vite{list-style:none;margin:2px 0 0;padding:0}
+@media(max-width:720px){.etp-zone{padding:0 10px 8px}.etp-btn{min-height:32px}.etp-case{padding:8px 0}}
+.variante{align-self:flex-start;text-align:left;font-size:13px;line-height:18px}
+.variante[hidden]{display:none}
+
+.pd-jsec{margin-bottom:12pt}
+.pd-jsec h3{margin:0 0 3pt;font-size:10pt;padding-bottom:2pt;border-bottom:1.5pt solid #000000}
+.pd-jsec h3 em{font-style:normal;font-weight:400;color:#595959;margin-left:5pt}
+.pd-jour{display:flex;gap:8pt;padding:4pt 0;border-bottom:.5pt solid #D6D6D6;font-size:9.5pt;line-height:1.4;break-inside:avoid}
+.pd-jour > .pd-box{flex:none;margin-top:2pt}
+.pd-jour small{font-size:7.5pt;color:#595959}
+.pd-jour p{margin:2pt 0 0;font-size:8.5pt}
+.pd-jour p .pd-box{width:6pt;height:6pt;margin-right:5pt}
