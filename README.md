@@ -7,6 +7,16 @@ des fichiers statiques déposés à la racine, prêts pour Cloudflare Pages.
 
 ---
 
+## Nouveautés — REX à la suite, filtre par année (janvier 2027, v37)
+
+- **REX à la suite** : une fenêtre présente les tâches sans REX l'une après l'autre, avec l'objectif, l'action, le commentaire et
+  les dernières lignes du journal pour s'en souvenir. Le texte est gardé au fil de la frappe ; on peut passer, revenir ou
+  s'arrêter à tout moment (`Ctrl` + `Entrée` : suivant). Elle s'ouvre depuis les archives (selon les filtres en cours), les
+  cartes de bilan, et le message qui suit l'archivage de plusieurs tâches.
+- **Filtre par année** dans les archives, selon la date de clôture, dès que deux années y figurent.
+
+Fichiers modifiés : `app.js`, `index.html`, `styles.css`, `sw.js` (cache v37), `README.md`. Aucune donnée à migrer.
+
 ## Nouveautés — sélection dans les archives, bilan annuel en janvier (janvier 2027, v36)
 
 - **Sélection multiple dans les archives** : le même bouton que dans la liste, à droite des filtres. On coche des fiches, puis on
