@@ -1628,3 +1628,31 @@ body:has(.fr-row.is-moving){cursor:grabbing;user-select:none}
 .pd-etapes p{break-inside:avoid;margin:0 0 2pt;padding-left:14pt;text-indent:-14pt}
 .pd-etapes .pd-box{margin-right:6pt;text-indent:0}
 .pf-prog{--fait:#000000;--reste:#FFFFFF;position:absolute;top:9px;height:2.5px;z-index:2}
+
+/* ============ v24 : filtres sur une ligne, messages discrets, fiche courte ============ */
+@media(min-width:1080px){
+  #view-taches .filters{gap:8px;flex-wrap:nowrap}
+  #view-taches .filters .seg-group{flex-wrap:nowrap;flex:none}
+  #view-taches .filters .seg{padding-left:9px;padding-right:9px;font-size:13px;white-space:nowrap}
+  #view-taches .filters .fsel{flex:0 1 130px;min-width:0;width:130px;font-size:13px;text-overflow:ellipsis}
+  #view-taches .filters .ibtn{flex:none}
+}
+@media(min-width:721px){
+  .toast-stack{left:24px;transform:none;width:min(400px,calc(100% - 48px))}
+  .toast{padding:10px 14px}
+}
+/* Au-dessus des boutons du bas sur téléphone, en haut quand la fenêtre d'export occupe le bas */
+@media(max-width:720px){.toast-stack{bottom:calc(84px + env(safe-area-inset-bottom))}}
+body:has(#export-backdrop:not([hidden])) .toast-stack{bottom:auto;top:16px}
+
+.sheet-plus{display:grid;grid-template-columns:inherit;gap:inherit}
+.sheet-plus[hidden]{display:none}
+.sheet-plus > *{grid-column:1 / -1;min-width:0}
+.sheet-plus > .half{grid-column:auto}
+@media(max-width:720px){.sheet-plus > .half{grid-column:1 / -1}}
+.plus-btn{display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:2px;padding:10px 14px;border:1px solid var(--line);color:var(--text)}
+.plus-btn:hover{border-color:var(--strong)}
+.plus-btn b{font-size:14px;line-height:20px}
+.plus-btn b::before{content:"+";display:inline-block;width:16px}
+.plus-btn[aria-expanded="true"] b::before{content:"–"}
+.plus-btn small{font-size:12px;line-height:16px;color:var(--text-2);padding-left:16px}
