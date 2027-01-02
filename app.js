@@ -34,6 +34,9 @@ const DEFAULT_SETTINGS = {
   bilanVendredi:true,    // du vendredi au dimanche : proposer le bilan de la semaine
   bilanRappele:"",       // lundi de la dernière semaine rappelée
   bilanMasque:"",        // lundi de la semaine masquée
+  rappelSauv:true,       // sans synchronisation : proposer un export quand le dernier date de plus de 30 jours
+  sauvegardeLe:"",       // dernier export JSON complet, sur cet appareil
+  sauvRappelLe:"",       // dernier jour où l'export a été proposé
   matin:true,            // première ouverture du jour : vue « Aujourd'hui »
   matinVu:"",            // dernier jour où la vue du matin a été proposée
   vueAvant:null,         // vue à retrouver après celle du matin
@@ -268,6 +271,14 @@ const jalonsDe = t => (t.jalons || []).filter(j => j && j.date).slice().sort((a,
 const copierJalons = (t, jours) => jalonsDe(t).map(j => ({ ...j, id: uid(), fait:false, notifiedFor:undefined, date: jours ? ajoutJours(j.date, jours) : j.date }));
 /* Étapes à cocher : avancement, et copie remise à zéro */
 const avancement = t => { const l = t.etapes || []; return l.length ? { n:l.filter(e => e.fait).length, sur:l.length } : null; };
+/* Tâches nées d'un découpage : combien sont terminées. Celles de la v30 n'ont pas « issueDe » : on les reconnaît à leur sujet. */
+function tachesIssues(t) {
+  const liees = new Set(t.linkedTo || []);
+  return liees.size ? live().filter(x => liees.has(x.id) &&
+    (x.issueDe === t.id || (!x.issueDe && t.sujet && (x.linkedTo || [])[0] === t.id && String(x.sujet).endsWith(" · " + t.sujet)))) : [];
+}
+const avancementIssues = t => { const l = tachesIssues(t); return l.length ? { n:l.filter(x => x.archived).length, sur:l.length } : null; };
+const texteIssues = a => `${P.s(a.n, "tâche liée")} sur ${a.sur} ${a.n > 1 ? "terminées" : "terminée"}`;
 const copierEtapes = t => (t.etapes || []).map(e => ({ id: uid(), titre:e.titre, fait:false }));
 /* Copie des liens avec de nouveaux identifiants (duplication, récurrence) */
 const copierLiens = liens => (liens || []).map(l => ({ ...l, id: uid() }));
@@ -426,6 +437,14 @@ function pastilleEtapes(t) {
   const j = el("i", { "aria-hidden":"true" });
   j.style.setProperty("--p", Math.round(a.n / a.sur * 100) + "%");
   s.append(j, el("span", { class:"sr-only" }, "Étapes : "), a.n + "/" + a.sur);
+  return s;
+}
+function pastilleIssues(t) {
+  const a = avancementIssues(t);
+  if (!a) return null;
+  const s = el("span", { class:"etp-pill is-issues" }), j = el("i", { "aria-hidden":"true" });
+  j.style.setProperty("--p", Math.round(a.n / a.sur * 100) + "%");
+  s.append(j, texteIssues(a));
   return s;
 }
 function filteredActives() {
@@ -590,6 +609,8 @@ function rowFor(t, i) {
 
     td.appendChild(cell);
     if (isSujet && avancement(t)) td.appendChild(zoneEtapes(t));
+    const issues = isSujet && pastilleIssues(t);
+    if (issues) { const z = el("div", { class:"etp-zone" }); z.appendChild(issues); td.appendChild(z); }
     tr.appendChild(td);
   });
 
@@ -801,6 +822,7 @@ function openEditorFor(id, key) {
       if (key === "echeance") compterReport(task, avant);
       touch(task);
       save(); queueSync();
+      if (key === "echeance") proposerJalons(id, avant);
     }
     const target = moveNext ? nextCell(id, key) : null;
     renderTable();
@@ -960,7 +982,7 @@ function decouperTache(id) {
   const filles = reste.map(e => ({
     id:uid(), date:todayISO(), sujet:e.titre + (t.sujet ? " · " + t.sujet : ""), collaboration:t.collaboration || "", objectif:t.objectif || "",
     echeance:t.echeance || "", action:"", commentaire:"", rex:"", archived:false, deleted:false,
-    ...taskDefaults(), tags:[...(t.tags || [])], linkedTo:[t.id], createdAt:now, updatedAt:now
+    ...taskDefaults(), tags:[...(t.tags || [])], linkedTo:[t.id], issueDe:t.id, createdAt:now, updatedAt:now
   }));
   data.tasks.unshift(...filles);
   t.etapes = t.etapes.filter(e => e.fait);
@@ -993,7 +1015,7 @@ function duplicateTask(id) {
     rex: "",
     score: null,
     comments: [],
-    linkedTo: [],
+    linkedTo: [], issueDe: undefined,
     liens: copierLiens(src.liens),
     jalons: copierJalons(src, 0).filter(j => j.date >= todayISO()),   // la copie démarre aujourd'hui
     etapes: copierEtapes(src),
@@ -1038,7 +1060,7 @@ function archiveTask(id, sourceEl, depuis) {
   // Récurrence
   if (t.recurrence && t.recurrence.freq) {
     const next = { ...t, id:uid(), archived:false, archivedAt:undefined,
-                   rex:"", score:null, comments:[], linkedTo:[],
+                   rex:"", score:null, comments:[], linkedTo:[], issueDe:undefined,
                    liens:copierLiens(t.liens), captures:[], etapes:copierEtapes(t), notifiedFor:undefined, reports:0,
                    createdAt:new Date().toISOString(), updatedAt:new Date().toISOString() };
     const base = t.echeance || todayISO();
@@ -1218,12 +1240,14 @@ function ding() {
    Panneau détail
    ============================================================ */
 let sheetId = null, sheetIsNew = false;
-let echeanceOuverte = null;      // { id, echeance } à l'ouverture de la fiche : un report se compte à la fermeture
+const datesJalons = t => jalonsDe(t).map(j => j.id + j.date).join();
+let echeanceOuverte = null;      // { id, echeance, jalons } à l'ouverture de la fiche : un report se compte à la fermeture
 function cloreEcheance() {
   const o = echeanceOuverte, t = o && data.tasks.find(x => x.id === o.id);
   echeanceOuverte = null;
-  if (!t || t.archived || t.deleted || !o.echeance || !(t.echeance > o.echeance)) return;
-  compterReport(t, o.echeance); touch(t); save(); queueSync();
+  if (!t || t.archived || t.deleted || !o.echeance || !t.echeance || t.echeance === o.echeance) return;
+  if (t.echeance > o.echeance) { compterReport(t, o.echeance); touch(t); save(); queueSync(); }
+  if (datesJalons(t) === o.jalons) proposerJalons(t.id, o.echeance);     // jalons déjà retouchés à la main : on n'insiste pas
 }
 let ouvrirPlus = null;                   // déplie les détails d'une nouvelle tâche
 let sheetPJ = null, sheetRex = null;     // modules montés dans la fiche ouverte
@@ -1264,7 +1288,7 @@ function openSheet(id, opts) {
   cloreEcheance();
   sheetId = id;
   sheetIsNew = !!(opts && opts.isNew);
-  echeanceOuverte = sheetIsNew ? null : { id, echeance:t.echeance };
+  echeanceOuverte = sheetIsNew ? null : { id, echeance:t.echeance, jalons:datesJalons(t) };
   $("#sheet-eyebrow").textContent = sheetIsNew
     ? "Nouvelle tâche"
     : t.archived
@@ -2476,6 +2500,8 @@ function buildPrintFiche(t, opts) {
   html += sec(labelOf("action"), para(t.action));
   const av = avancement(t);
   if (av) html += sec(`Étapes · ${av.n} sur ${av.sur}`, `<div class="pd-etapes">${t.etapes.map(e => `<p><span class="pd-box${e.fait ? " is-done" : ""}"></span>${esc(e.titre)}</p>`).join("")}</div>`);
+  const iss = tachesIssues(t);
+  if (iss.length) html += sec("Tâches liées", `<p>${esc(texteIssues(avancementIssues(t)))}</p>`);
   html += sec(labelOf("commentaire"), para(t.commentaire));
   const jal = jalonsDe(t);
   html += sec("Jalons", jal.map(j => `<p class="pd-jl"><b>${esc(frDate(j.date))}</b> ${esc(j.titre)}${j.fait ? " · atteint" : ""}</p>`).join(""));
@@ -2532,6 +2558,7 @@ function doPrint(mode, opts) {
    ============================================================ */
 function checkReminders() {
   rappelBilan();
+  rappelSauvegarde();
   if (!data.settings.reminders) return;
   const lead = Number(data.settings.lead);
   const today = todayISO();
@@ -2583,15 +2610,17 @@ function checkReminders() {
    Toasts
    ============================================================ */
 const MAX_TOASTS = 2;
-function toast(msg, kind, actionLabel, action) {
+/* seconde : [libellé, action], placée avant l'annulation */
+function toast(msg, kind, actionLabel, action, seconde) {
   const t = el("div", { class:"toast" + (kind ? " is-" + kind : "") });
   let parti = false;
   t.appendChild(el("p", {}, msg));
-  if (actionLabel) {
-    const b = el("button", {}, actionLabel);
-    b.addEventListener("click", () => { action && action(); dismiss(); });
+  [seconde, actionLabel && [actionLabel, action]].filter(Boolean).forEach(([nom, faire]) => {
+    const b = el("button", {}, nom);
+    b.addEventListener("click", () => { faire && faire(); dismiss(); });
     t.appendChild(b);
-  }
+  });
+  if (seconde) t.classList.add("is-double");
   t.fermer = dismiss;
   $("#toasts").appendChild(t);
   /* Deux messages au plus : les simples confirmations cèdent la place avant ceux qui proposent une action */
@@ -2600,7 +2629,7 @@ function toast(msg, kind, actionLabel, action) {
     const i = Math.max(0, visibles.slice(0, -1).findIndex(x => !$("button", x)));
     visibles.splice(i, 1)[0].fermer();
   }
-  const timer = setTimeout(dismiss, actionLabel ? 7000 : 3800);
+  const timer = setTimeout(dismiss, seconde ? 10000 : actionLabel ? 7000 : 3800);
   function dismiss() {
     if (parti) return;
     parti = true;
@@ -2657,6 +2686,8 @@ function openCfg(section) {
   $("#cfg-theme").value = data.settings.theme || "auto";
   $("#cfg-matin").checked = data.settings.matin !== false;
   $("#cfg-bilan").checked = data.settings.bilanVendredi !== false;
+  $("#cfg-sauv").checked = data.settings.rappelSauv !== false;
+  majEtatSauvegarde();
   renderDoublons();
   renderModeles();
   majEtatsCfg();
@@ -2690,11 +2721,30 @@ function updateNotifState() {
   else { s.textContent = "Les notifications système demandent votre autorisation."; btn.hidden = false; }
 }
 
+/* Sauvegarde : propre à l'appareil, comme les données qu'elle protège */
+function noterSauvegarde() { data.settings.sauvegardeLe = new Date().toISOString(); save(); majEtatSauvegarde(); }
+function majEtatSauvegarde() {
+  const le = data.settings.sauvegardeLe;
+  $("#sauv-etat").textContent = le ? `Dernière sauvegarde complète : le ${frDate(todayISO(le))}.` : "Aucune sauvegarde complète connue sur cet appareil.";
+}
+/* Une fois par semaine au plus, tant que rien n'est exporté ; jamais avec la synchronisation, ni si rien n'a changé depuis */
+function rappelSauvegarde() {
+  const s = data.settings, today = todayISO();
+  if (s.rappelSauv === false || data.sync.enabled || document.hidden || !live().length) return;
+  const jours = live().map(t => debutTache(t)).sort();
+  const age = ecartJours(s.sauvegardeLe ? todayISO(s.sauvegardeLe) : jours[0], today);
+  if (age <= 30 || (s.sauvRappelLe && ecartJours(s.sauvRappelLe, today) < 7)) return;
+  if (s.sauvegardeLe && !data.tasks.some(t => String(t.updatedAt || "") > s.sauvegardeLe)) return;
+  s.sauvRappelLe = today; save();
+  toast((s.sauvegardeLe ? `Dernière sauvegarde il y a ${age} jours` : "Aucune sauvegarde connue") + " : vos tâches ne sont que sur cet appareil.", "warn", "Exporter", exportJSON);
+}
+
 /* Export / import */
 function exportJSON() {
   const avecImages = PJ() && $("#cfg-export-images") && $("#cfg-export-images").checked;
   if (!avecImages) {
     download(`pic-majin-${todayISO()}.json`, JSON.stringify(data, null, 2), "application/json");
+    noterSauvegarde();
     toast("Sauvegarde exportée.", "ok");
     return;
   }
@@ -2703,6 +2753,7 @@ function exportJSON() {
   toast("Préparation de la sauvegarde avec les images…", "ok");
   PJ().sauvegarde.collecterImages(data.tasks.filter(t => !t.deleted)).then(r => {
     download(`pic-majin-${todayISO()}.json`, JSON.stringify({ ...data, images:r.images }), "application/json");
+    noterSauvegarde();
     toast(`Sauvegarde exportée avec ${r.nombre} image(s)` +
       (r.manquantes ? ` · ${r.manquantes} introuvable(s) sur cet appareil` : "") + ".", r.manquantes ? "warn" : "ok");
   }, () => toast("Lecture des images impossible : sauvegarde annulée.", "warn"));
@@ -3159,11 +3210,19 @@ function buildSheetExtra(t, body) {
 
 function renderLinks(t, ul) {
   ul.innerHTML = "";
+  const issues = pastilleIssues(t);
+  if (issues) { const li = el("li"); li.appendChild(issues); ul.appendChild(li); }
   (t.linkedTo||[]).forEach(id => {
-    const linked = data.tasks.find(x => x.id === id);
+    const linked = data.tasks.find(x => x.id === id && !x.deleted);
     if (!linked) return;
-    const li = el("li", { class:"link-item" });
-    li.appendChild(el("span", {}, linked.sujet || id));
+    const li = el("li", { class:"link-item" + (linked.archived ? " is-fait" : "") });
+    if (sheetIsNew) li.appendChild(el("span", {}, linked.sujet || id));
+    else {
+      const o = el("button", { type:"button", class:"link-nom", title:"Ouvrir la fiche" }, linked.sujet || "Sans sujet");
+      o.addEventListener("click", () => { closeSheet(); openSheet(id); });
+      li.appendChild(o);
+    }
+    if (linked.archived) li.appendChild(el("small", {}, "terminée"));
     const rm = el("button", { class:"note-x", title:"Retirer le lien" }, "✕");
     rm.addEventListener("click", () => {
       t.linkedTo = (t.linkedTo||[]).filter(x => x !== id);
@@ -3171,7 +3230,7 @@ function renderLinks(t, ul) {
     });
     li.appendChild(rm); ul.appendChild(li);
   });
-  if (!(t.linkedTo||[]).length) {
+  if (!ul.children.length) {
     ul.appendChild(el("li", { class:"cfg-note" }, "Aucun lien."));
   }
 }
@@ -4118,12 +4177,14 @@ function exportSauvegarde(o) {
   const nom = `pic-majin-${todayISO()}.json`;
   if (!(o.images && PJ())) {
     download(nom, JSON.stringify(copie, null, 2), "application/json");
+    if (o.actives && o.archives) noterSauvegarde();
     toast("Sauvegarde exportée.", "ok");
     return;
   }
   toast("Préparation de la sauvegarde avec les images…", "ok");
   PJ().sauvegarde.collecterImages(copie.tasks.filter(t => !t.deleted)).then(r => {
     download(nom, JSON.stringify({ ...copie, images:r.images }), "application/json");
+    if (o.actives && o.archives) noterSauvegarde();
     toast(`Sauvegarde exportée avec ${r.nombre} image(s)` + (r.manquantes ? ` · ${r.manquantes} introuvable(s) sur cet appareil` : "") + ".",
       r.manquantes ? "warn" : "ok");
   }, () => toast("Lecture des images impossible : sauvegarde annulée.", "warn"));
@@ -4190,6 +4251,35 @@ function archivesFiltrees() {
 function compterReport(t, avant) {
   if (avant && t.echeance && t.echeance > avant) t.reports = (t.reports || 0) + 1;
 }
+/* Jalons qui suivent : quand une échéance bouge, on propose de décaler d'autant ceux qui restent à atteindre.
+   liste : [{id, de, vers}]. Rien n'est proposé si une avance ferait tomber un jalon à venir dans le passé. */
+function suiteJalons(liste) {
+  const today = todayISO();
+  const aDecaler = liste.map(({ id, de, vers }) => {
+    const t = de && vers && de !== vers && data.tasks.find(x => x.id === id);
+    if (!t || t.archived || t.deleted) return null;
+    const jours = ecartJours(de, vers), reste = jalonsDe(t).filter(j => !j.fait);
+    if (jours < 0 && reste.some(j => j.date >= today && ajoutJours(j.date, jours) < today)) return null;
+    return reste.length ? { id, jours, ids:reste.map(j => j.id) } : null;
+  }).filter(Boolean);
+  const n = aDecaler.reduce((a, x) => a + x.ids.length, 0);
+  if (!n) return undefined;
+  const poser = sens => {
+    aDecaler.forEach(x => {
+      const t = data.tasks.find(y => y.id === x.id);
+      if (!t || t.archived || t.deleted) return;
+      t.jalons = (t.jalons || []).map(j => x.ids.includes(j.id) && !j.fait ? { ...j, date:ajoutJours(j.date, sens * x.jours), notifiedFor:undefined } : j);
+      touch(t);
+    });
+    save(); queueSync(); renderView(); renderBoard();
+    if (sheetId && aDecaler.some(x => x.id === sheetId)) openSheet(sheetId);
+  };
+  return [`Décaler ${P.s(n, "jalon")}`, () => {
+    poser(1);
+    const j = aDecaler[0].jours, meme = aDecaler.every(x => x.jours === j);
+    toast(`${P.s(n, "jalon")} ${n > 1 ? "décalés" : "décalé"}${meme ? ` de ${j > 0 ? "+" : "−"}${Math.abs(j)} j` : " avec les échéances"}.`, "ok", "Annuler", () => poser(-1));
+  }];
+}
 function mentionReports(t) {
   const n = t.reports || 0;
   return n ? el("span", { class:"reports" + (n > 2 ? " is-fort" : ""), title:"Nombre de fois où l'échéance a été repoussée" }, `reportée ${n} fois`) : null;
@@ -4208,7 +4298,12 @@ function reporterTout(liste, iso) {
       if (t && !t.archived && t.echeance === iso) { t.echeance = a.echeance; t.reports = a.reports; touch(t); }
     });
     suite();
-  });
+  }, suiteJalons(avant.map(a => ({ id:a.id, de:a.echeance, vers:iso }))));
+}
+/* Échéance changée à la saisie, dans la liste ou dans la fiche : un message seulement s'il y a des jalons à décaler */
+function proposerJalons(id, de) {
+  const t = data.tasks.find(x => x.id === id), suite = t && suiteJalons([{ id, de, vers:t.echeance }]);
+  if (suite) toast(`« ${t.sujet || "Tâche"} » : échéance le ${frDate(t.echeance)}.`, "ok", suite[0], suite[1]);
 }
 /* Changement d'échéance par glisser-déposer, avec annulation */
 function deplacerEcheance(id, iso) {
@@ -4219,7 +4314,7 @@ function deplacerEcheance(id, iso) {
   touch(t); save(); queueSync(); renderView(); renderBoard();
   toast(`« ${t.sujet || "Tâche"} » : échéance le ${frDate(iso)}.`, "ok", "Annuler", () => {
     t.echeance = avant; t.reports = reports; touch(t); save(); queueSync(); renderView(); renderBoard();
-  });
+  }, suiteJalons([{ id, de:avant, vers:iso }]));
 }
 
 /* Changement de statut en déposant une barre de la frise dans un autre groupe */
@@ -5139,8 +5234,9 @@ function ligneJour(t, retard) {
   m.append(el("span", { class:"statut-badge badge-" + (t.statut || "en-cours") }, STATUTS[t.statut || "en-cours"].label));
   if (t.collaboration) m.append(el("span", {}, t.collaboration));
   (t.tags || []).forEach(tg => m.appendChild(el("span", { class:tagCls(tg) }, tg)));
-  const etp = pastilleEtapes(t), rep = mentionReports(t);
+  const etp = pastilleEtapes(t), iss = pastilleIssues(t), rep = mentionReports(t);
   if (etp) m.appendChild(etp);
+  if (iss) m.appendChild(iss);
   if (rep) m.appendChild(rep);
   c.append(el("button", { type:"button", class:"jour-s", "data-open":t.id }, t.sujet || "Sans sujet"), m);
   const e = prochaineEtape(t);
@@ -5517,6 +5613,7 @@ function wire() {
     if (data.settings.cfgSection !== b.dataset.cfg) { data.settings.cfgSection = b.dataset.cfg; save(); }
   }));
   $("#cfg").addEventListener("change", () => majEtatsCfg());
+  $("#cfg-sauv").addEventListener("change", e => { data.settings.rappelSauv = e.target.checked; save(); });
   $("#cfg-bilan").addEventListener("change", e => { data.settings.bilanVendredi = e.target.checked; save(); if (data.settings.vue === "jour") renderJour(); });
   $("#cfg-matin").addEventListener("change", e => { data.settings.matin = e.target.checked; save(); });
   $("#synth-close").addEventListener("click", closeSynth);

@@ -7,6 +7,18 @@ des fichiers statiques déposés à la racine, prêts pour Cloudflare Pages.
 
 ---
 
+## Nouveautés — jalons, tâches découpées, sauvegarde (janvier 2027, v31)
+
+- **Jalons qui suivent l'échéance** : quand une échéance déjà posée change, TAF propose de décaler d'autant les jalons pas
+  encore atteints (*Décaler 2 jalons*), avec *Annuler*. Cela vaut dans la fiche, la liste, le calendrier, la frise,
+  *Aujourd'hui* et pour *Tout reporter*. Rien n'est proposé si une échéance avancée ferait passer un jalon à venir dans le passé.
+- **Avancement d'une tâche découpée** : la tâche d'origine affiche « 2 tâches liées sur 5 terminées » dans la liste,
+  *Aujourd'hui*, sa fiche et la fiche imprimée. Dans une fiche, un clic sur une tâche liée l'ouvre.
+- **Rappel de sauvegarde** : sans synchronisation, TAF propose un export quand la dernière sauvegarde complète a plus de
+  30 jours, une fois par semaine au plus. Date et réglage : *Réglages → Mes données*.
+
+Fichiers modifiés : `app.js`, `index.html`, `styles.css`, `sw.js` (cache v31), `README.md`. Aucune donnée à migrer.
+
 ## Nouveautés — modèles, découpage, raccourcis (janvier 2027, v30)
 
 - **Modèles de tâches** : en bas d'une fiche, *Enregistrer comme modèle* garde le sujet, les textes, les tags, les étapes, les
