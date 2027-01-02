@@ -7,6 +7,17 @@ des fichiers statiques déposés à la racine, prêts pour Cloudflare Pages.
 
 ---
 
+## Nouveautés — reporter, tags en double, rappel du bilan (janvier 2027, v27)
+
+- **Reporter une tâche en retard** : dans *Aujourd'hui*, les boutons *demain* et *lundi* déplacent l'échéance, avec *Annuler*.
+  Du vendredi au dimanche, seul *lundi* est proposé. Les jalons et la date de début ne bougent pas.
+- **Tags en double** (*Réglages*) : même nettoyage que pour les noms, en rapprochant aussi le singulier et le pluriel.
+- **Rappel du bilan** : du vendredi au dimanche, *Aujourd'hui* affiche les tâches terminées de la semaine, les REX à écrire
+  et un bouton pour imprimer le bilan. Depuis une autre vue, un message le signale une fois par semaine. Rien ne s'affiche
+  si aucune tâche n'a été terminée. Se coupe dans *Réglages → Rappels*, sur chaque appareil.
+
+Fichiers modifiés : `app.js`, `index.html`, `styles.css`, `sw.js` (cache v27), `README.md`. Aucune donnée à migrer.
+
 ## Nouveautés — le matin, noms en double, bilan de la semaine (janvier 2027, v26)
 
 - **Le matin** : la première ouverture du jour affiche *Aujourd'hui* ; les suivantes retrouvent la dernière vue choisie.

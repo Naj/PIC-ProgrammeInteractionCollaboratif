@@ -1702,7 +1702,7 @@ body[data-vue="jour"] .table-scroll,body[data-vue="jour"] .hint,body[data-vue="j
 
 
 /* ---------- v26 : noms en double, bilan de la semaine ---------- */
-#doublons{display:flex;flex-direction:column;gap:12px;align-items:stretch}
+.doublons{display:flex;flex-direction:column;gap:12px;align-items:stretch}
 .dbl{border:1px solid var(--line);border-left:3px solid var(--o-orange);padding:10px 12px;display:flex;flex-direction:column;gap:8px}
 .dbl p{margin:0;font-size:14px;line-height:20px;overflow-wrap:anywhere}
 .dbl-act{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
@@ -1712,3 +1712,13 @@ body[data-vue="jour"] .table-scroll,body[data-vue="jour"] .hint,body[data-vue="j
 .dbl-main .dbl-act{margin-top:6px}
 .pd-kpis.pd-k4{grid-template-columns:repeat(4,minmax(0,1fr))}
 .pd-jour > .pd-date{flex:none;width:28pt;margin-top:2pt}
+
+/* ---------- v27 : reporter, rappel du bilan ---------- */
+.jour-rep{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:4px;font-size:13px;line-height:18px;color:var(--text-2)}
+.jour-rep button{min-height:30px;padding:0 10px;border:1px solid var(--field);font-size:13px;font-weight:700;color:var(--text);background:var(--input-bg)}
+.jour-rep button:hover{border-color:var(--o-orange)}
+.jour-sec.is-bilan{border-top-color:var(--o-green)}
+.bilan-rex{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;align-items:flex-start;gap:6px}
+.bilan-rex .link-btn{text-align:left;overflow-wrap:anywhere}
+.bilan-act{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-top:4px}
+@media(max-width:720px){.jour-rep button{min-height:40px;padding:0 14px}.bilan-rex .link-btn{min-height:32px}}

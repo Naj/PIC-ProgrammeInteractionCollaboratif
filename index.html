@@ -222,9 +222,12 @@
         <ul class="col-list" id="col-list"></ul>
       </section>
       <section class="cfg-block">
-        <h3>Noms en double</h3>
-        <p class="cfg-note">Un même nom de collaboration écrit de plusieurs façons, dans les tâches et les archives. Choisissez celui à garder ; le nombre de tâches est entre parenthèses.</p>
-        <div id="doublons"></div>
+        <h3>Noms et tags en double</h3>
+        <p class="cfg-note">Un même nom ou un même tag écrit de plusieurs façons, dans les tâches et les archives. Choisissez celui à garder ; le nombre de tâches est entre parenthèses.</p>
+        <h4 class="cfg-sub">Collaborations</h4>
+        <div class="doublons" id="doublons"></div>
+        <h4 class="cfg-sub">Tags</h4>
+        <div class="doublons" id="doublons-tags"></div>
       </section>
       <section class="cfg-block">
         <h3>Synchronisation</h3>
@@ -268,6 +271,7 @@
             <option value="7">7 jours avant</option>
           </select>
         </label>
+        <label class="switch-row"><input type="checkbox" id="cfg-bilan"><span>Proposer le bilan de la semaine dès le vendredi</span></label>
         <p class="cfg-note" id="notif-state">Les notifications système demandent votre autorisation.</p>
         <button class="ghost-btn" id="cfg-notif-ask">Autoriser les notifications</button>
         <h4 class="cfg-sub">Rappel du matin, application fermée</h4>
