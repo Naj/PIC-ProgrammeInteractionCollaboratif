@@ -16,7 +16,12 @@
 (function () {
   try {
     var r = JSON.parse(localStorage.getItem("pic-majin:v1") || "{}").settings || {}, s = r.theme || "auto";
-    document.documentElement.setAttribute("data-couleurs", r.couleurs || "orange");
+    var c = r.couleurs || "orange";
+    document.documentElement.setAttribute("data-couleurs", c);
+    if (/^(jaune|rouge|vert)$/.test(c)) {          // icône proposée à l'installation
+      document.querySelector('link[rel="manifest"]').href = "manifest-" + c + ".webmanifest";
+      document.querySelector('link[rel="apple-touch-icon"]').href = "icones/" + c + "-192.png";
+    }
     var dark = s === "sombre" || (s === "auto" && window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches);
     document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
   } catch (e) {}
@@ -163,6 +168,10 @@
     </div>
     <div class="kpi-row" id="kpi-row"></div>
     <div class="board-grid">
+      <article class="panel panel-large" id="panel-enlisees" hidden>
+        <div><h3 class="ptitle">Tâches qui s'enlisent</h3><p class="psub">Reportées au moins trois fois : à découper, à déléguer ou à abandonner ?</p></div>
+        <ul class="next-list" id="enlisees-list"></ul>
+      </article>
       <article class="panel">
         <div><h3 class="ptitle">Tâches actives par mois de création</h3><p class="psub">Survolez une barre pour le détail</p></div>
         <div id="chart-months"></div>
@@ -227,6 +236,7 @@
           <label class="coul"><input type="radio" name="couleurs" value="rouge"><i style="--c:#FF4B3E" aria-hidden="true"></i>Rouge et noir</label>
           <label class="coul"><input type="radio" name="couleurs" value="vert"><i style="--c:#50BE87" aria-hidden="true"></i>Vert et noir</label>
         </fieldset>
+        <p class="cfg-note">Partagées entre vos appareils synchronisés. L'icône de l'application prend la couleur choisie au moment de l'installation.</p>
         <label class="field-row"><span>Mode</span>
           <select id="cfg-theme">
             <option value="auto">Comme le système</option>

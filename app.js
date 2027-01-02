@@ -42,6 +42,7 @@ const DEFAULT_SETTINGS = {
   calArchives:false,     // calendrier : afficher les tâches archivées
   friseArchives:false,   // frise : afficher les tâches archivées
   friseCharge:true,      // frise : ligne de charge (tâches ouvertes par semaine)
+  couleursLe:"",         // date du choix, pour la synchronisation
   couleurs:"orange",     // orange | jaune | rouge | vert — toujours avec le noir
   cfgSection:"apparence", // section des réglages ouverte en dernier
   theme:"auto",          // auto | clair | sombre
@@ -1728,6 +1729,17 @@ function renderBoard() {
 
   /* Prochaines échéances */
   const next = a.filter(t => t.echeance).sort((x, y) => x.echeance.localeCompare(y.echeance)).slice(0, 6);
+  const enl = enlisees(), pe = $("#panel-enlisees"), le = $("#enlisees-list");
+  pe.hidden = !enl.length;
+  le.innerHTML = "";
+  enl.slice(0, 6).forEach(t => {
+    const li = el("li"), b = el("button", { type:"button", class:"next-row", title:"Ouvrir la fiche" });
+    b.append(el("span", { class:"next-date" }, t.reports + " fois"), el("span", { class:"next-sujet" }, t.sujet || "Sans sujet"), el("span", { class:"next-collab" }, t.collaboration || ""));
+    b.addEventListener("click", () => openSheet(t.id));
+    li.appendChild(b); le.appendChild(li);
+  });
+  if (enl.length > 6) le.appendChild(el("li", { class:"cfg-note" }, `et ${enl.length - 6} de plus`));
+
   const nl = $("#next-list");
   nl.innerHTML = "";
   if (!next.length) nl.appendChild(el("li", { class:"cfg-note", style:"border:0;padding:6px 0" }, "Aucune échéance posée pour l'instant."));
@@ -1767,6 +1779,7 @@ function countUp(node, target) {
 const PCOUL = { "en-cours":"#FF7900", "en-attente":"#FFD200", "bloquee":"#492191", "deleguee":"#085EBD", "archivee":"#50BE87", marque:"#FF7900", retard:"#FF7900", signal:"#FFD200" };
 /* Jeu de couleurs : les valeurs vivent dans styles.css, les documents les relisent ici */
 const COULEURS = { orange:"Orange et noir", jaune:"Jaune et noir", rouge:"Rouge et noir", vert:"Vert et noir" };
+const iconeApp = () => COULEURS[data.settings.couleurs] && data.settings.couleurs !== "orange" ? `icones/${data.settings.couleurs}-192.png` : "icon-192.png";
 function lireCouleurs() {
   const st = getComputedStyle(document.documentElement), v = k => st.getPropertyValue(k).trim();
   if (!v("--brand")) return;
@@ -1878,7 +1891,8 @@ function buildPrintListe(area, mode, opts) {
 
 /* ── Tableau de bord (A4 paysage) ── */
 function buildPrintBoard(opts) {
-  const o = { prochaines:true, points:false, ...(opts || {}) };
+  const o = { prochaines:true, enlisees:true, points:false, ...(opts || {}) };
+  const enl = o.enlisees ? enlisees().slice(0, 6) : [];
   const area = $("#print-area");
   const a = actives(), ar = archived(), all = live();
   const late = a.filter(t => { const d = daysUntil(t.echeance); return d !== null && d < 0; });
@@ -1944,6 +1958,8 @@ function buildPrintBoard(opts) {
         : `<p class="pd-muted">Aucune échéance posée.</p>`}</section>` : "") +
       (o.points ? `<section class="pd-panel pd-points"><h3>Points à remonter</h3>${P.lignes(7)}</section>` : "") +
     `</div>` : "") +
+    (enl.length ? `<section class="pd-panel pd-enl"><h3>Tâches qui s'enlisent</h3><table class="pd-table pd-compact"><thead><tr><th style="width:13%">Reports</th><th style="width:15%">Échéance</th><th>Sujet</th><th style="width:20%">Collaboration</th><th style="width:13%">Statut</th></tr></thead><tbody>${
+      enl.map(t => `<tr><td>${t.reports} fois</td><td>${esc(frDate(t.echeance))}</td><td class="pd-sujet"><b>${esc(t.sujet || "Sans sujet")}</b></td><td>${esc(t.collaboration || "")}</td><td>${P.statut(t)}</td></tr>`).join("")}</tbody></table></section>` : "") +
     P.foot("Tableau de bord") + `</div>`;
   fitToPage(area);
 }
@@ -2389,7 +2405,7 @@ function checkReminders() {
 
   const systeme = (titre, body, tag) => {
     if (!("Notification" in window) || Notification.permission !== "granted" || data.sync.pushEndpoint) return;
-    try { new Notification(titre, { body, icon:"icon-192.png", tag }); } catch (e) { /* iOS hors PWA */ }
+    try { new Notification(titre, { body, icon:iconeApp(), tag }); } catch (e) { /* iOS hors PWA */ }
   };
   if (jal.length) {
     const { t, j } = jal[0];
@@ -2494,7 +2510,6 @@ function openCfg(section) {
   $("#cfg-matin").checked = data.settings.matin !== false;
   $("#cfg-bilan").checked = data.settings.bilanVendredi !== false;
   renderDoublons();
-  $$("#cfg-couleurs input").forEach(i => { i.checked = i.value === (COULEURS[data.settings.couleurs] ? data.settings.couleurs : "orange"); });
   majEtatsCfg();
   updateNotifState();
   const bytes = new Blob([JSON.stringify(data)]).size;
@@ -3224,7 +3239,9 @@ function queueSync() {
 }
 
 function settingsForSync() {
-  return { reminders:data.settings.reminders, lead:data.settings.lead };
+  const s = { reminders:data.settings.reminders, lead:data.settings.lead };
+  if (data.settings.couleursLe) { s.couleurs = data.settings.couleurs; s.couleursLe = data.settings.couleursLe; }
+  return s;
 }
 
 async function syncNow(silent) {
@@ -3262,6 +3279,22 @@ async function syncNow(silent) {
   }
 }
 
+/* La couleur a sa propre date : un appareil neuf, encore en orange par défaut,
+   ne doit pas effacer le choix fait ailleurs. Le choix le plus récent gagne. */
+function fusionnerCouleur(m) {
+  const d = data.settings, r = (m && m.settings) || {}, ici = d.couleursLe || "", labas = String(r.couleursLe || "");
+  if (COULEURS[r.couleurs] && labas > ici) {
+    const change = d.couleurs !== r.couleurs;
+    d.couleurs = r.couleurs; d.couleursLe = labas;
+    applyTheme();
+    return change;
+  }
+  if (ici > labas) {             // l'espace ne connaît pas encore ce choix : on le renvoie
+    data.metaUpdatedAt = new Date(Math.max(Date.now(), new Date(data.metaUpdatedAt).getTime() + 1)).toISOString();
+    setTimeout(queueSync, 0);
+  }
+  return false;
+}
 /* Fusion : la version la plus récemment modifiée gagne, tâche par tâche. */
 function mergeRemote(payload) {
   let changed = false;
@@ -3290,6 +3323,7 @@ function mergeRemote(payload) {
     data.metaUpdatedAt = m.updatedAt;
     changed = true;
   }
+  if (fusionnerCouleur(m)) changed = true;
   return changed;
 }
 
@@ -3587,7 +3621,7 @@ const exp = {
   semaine:{ recul:"0", rex:true, retards:true, suite:true, lignes:true },
   cal:{ mois:null, filtres:true, jalons:true, archives:false, sansDate:true },
   frise:{ periode:"auto", filtres:true, grouper:true, jalons:true, charge:true, archives:false },
-  bord:{ prochaines:true, points:false },
+  bord:{ prochaines:true, enlisees:true, points:false },
   synth:{ contexte:true, journal:true, vides:true, captures:true, unePage:true },
   fiche:{ reunion:true, journal:true, pj:true },
   sauv:{ actives:true, archives:true, images:true }
@@ -3742,6 +3776,7 @@ function renderExport() {
   } else if (cur.k === "bord") {
     titre("Contenu");
     chk("prochaines", "Liste des prochaines échéances");
+    if (enlisees().length) chk("enlisees", "Tâches qui s'enlisent", "Reportées au moins trois fois");
     chk("points", "Ajouter un encart « Points à remonter »", "Lignes vides pour un entretien ou une réunion");
   } else if (cur.k === "synth") {
     choix("Période", [["q-current", "Trimestre en cours"], ["q-prev", "Trimestre précédent"], ["year", "Année en cours"], ["all", "Depuis le début"]],
@@ -3951,6 +3986,11 @@ function applyTheme() {
   document.documentElement.setAttribute("data-theme", th);
   document.documentElement.setAttribute("data-couleurs", c);
   lireCouleurs();
+  $$("#cfg-couleurs input").forEach(i => { i.checked = i.value === c; });
+  /* Icône proposée à l'installation */
+  const mf = $('link[rel="manifest"]'), ap = $('link[rel="apple-touch-icon"]'), fm = c === "orange" ? "manifest.webmanifest" : `manifest-${c}.webmanifest`;
+  if (mf && mf.getAttribute("href") !== fm) mf.setAttribute("href", fm);
+  if (ap) ap.setAttribute("href", iconeApp());
   const ico = $('link[rel="icon"]');
   if (ico) ico.href = c === "orange" ? "favicon.svg" : "data:image/svg+xml," + encodeURIComponent(
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path d="M0 0h64v64H0z"/><path fill="${PCOUL.marque}" d="M8 8h22v22H8zM34 34h22v22H34z"/><path fill="#fff" d="M34 8h22v22H34zM8 34h22v22H8z"/></svg>`);
@@ -3997,6 +4037,8 @@ function mentionReports(t) {
   const n = t.reports || 0;
   return n ? el("span", { class:"reports" + (n > 2 ? " is-fort" : ""), title:"Nombre de fois où l'échéance a été repoussée" }, `reportée ${n} fois`) : null;
 }
+/* Tâches actives repoussées au moins trois fois, les plus reportées d'abord */
+const enlisees = () => actives().filter(t => (t.reports || 0) >= 3).sort((a, b) => b.reports - a.reports || String(a.echeance || "9").localeCompare(String(b.echeance || "9")));
 /* Tous les retards affichés d'un coup, avec une seule annulation */
 function reporterTout(liste, iso) {
   const avant = liste.map(t => ({ id:t.id, echeance:t.echeance, reports:t.reports }));
@@ -5289,7 +5331,7 @@ function wire() {
     save(); applyTheme();
   });
   $("#cfg-theme").addEventListener("change", e => { data.settings.theme = e.target.value; save(); applyTheme(); });
-  $("#cfg-couleurs").addEventListener("change", e => { data.settings.couleurs = e.target.value; save(); applyTheme(); });
+  $("#cfg-couleurs").addEventListener("change", e => { data.settings.couleurs = e.target.value; data.settings.couleursLe = new Date().toISOString(); touchMeta(); save(); applyTheme(); queueSync(); });
   $$(".cfg-block").forEach(b => b.addEventListener("toggle", () => {
     if (!b.open || $("#cfg-backdrop").hidden) return;
     $$(".cfg-block").forEach(x => { if (x !== b) x.open = false; });      // navigateurs sans <details name>
@@ -5411,6 +5453,8 @@ function boot() {
   /* Le Kanban n'existe plus : on revient à la liste. */
   if ("kanban" in data.settings) { delete data.settings.kanban; save(); }
   if (!["jour", "liste", "calendrier", "frise"].includes(data.settings.vue)) data.settings.vue = "liste";
+  /* Couleur choisie avant la v29, quand elle restait sur l'appareil */
+  if (data.settings.couleurs !== "orange" && !data.settings.couleursLe) { data.settings.couleursLe = new Date().toISOString(); save(); }
   applyTheme();
   /* Refonte 2026 : la liste ne garde que l'essentiel, une seule fois.
      Le statut est porté par les groupes, la date de création s'affiche sous le sujet ;

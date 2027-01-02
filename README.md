@@ -7,6 +7,20 @@ des fichiers statiques déposés à la racine, prêts pour Cloudflare Pages.
 
 ---
 
+## Nouveautés — tâches qui s'enlisent, couleur synchronisée, icônes (janvier 2027, v29)
+
+- **Tâches qui s'enlisent** : le *Tableau de bord* liste les tâches actives reportées au moins trois fois, à l'écran et à
+  l'impression. La carte n'apparaît que s'il y en a.
+- **Couleur synchronisée** : le jeu de couleurs suit sur tous les appareils d'un même espace ; le choix le plus récent gagne.
+  Le mode clair ou sombre reste propre à chaque appareil.
+- **Icône assortie** : l'application installée prend l'icône de la couleur choisie (`icones/`, un manifeste par couleur).
+  Une application déjà installée garde en général son icône jusqu'à une réinstallation. Sur iPhone et iPad, supprimer
+  l'application efface ses données : synchroniser ou exporter avant. Les rappels reçus application fermée gardent l'icône orange.
+
+Fichiers modifiés : `app.js`, `index.html`, `styles.css`, `sw.js` (cache v29), `_headers`, `README.md`.
+Fichiers ajoutés : `icones/`, `manifest-jaune.webmanifest`, `manifest-rouge.webmanifest`, `manifest-vert.webmanifest`.
+Aucune donnée à migrer.
+
 ## Nouveautés — jeux de couleurs, réglages repliables, reports (janvier 2027, v28)
 
 - **Jeux de couleurs** (*Réglages → Apparence*) : orange, jaune, rouge ou vert, toujours avec le noir, en mode clair comme

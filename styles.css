@@ -1766,3 +1766,7 @@ body[data-vue="jour"] .table-scroll,body[data-vue="jour"] .hint,body[data-vue="j
 .reports.is-fort{color:var(--text);font-weight:700}
 .jour-tete{display:flex;align-items:center;justify-content:space-between;gap:8px 16px;flex-wrap:wrap}
 .jour-tete .jour-rep{margin-top:0}
+
+/* ---------- v29 : tâches qui s'enlisent ---------- */
+.panel-large{grid-column:1/-1}
+.pd-enl{margin-top:9pt}

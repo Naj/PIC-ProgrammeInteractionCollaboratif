@@ -32,6 +32,15 @@
 /manifest.webmanifest
   Cache-Control: no-cache
 
+/manifest-jaune.webmanifest
+  Cache-Control: no-cache
+
+/manifest-rouge.webmanifest
+  Cache-Control: no-cache
+
+/manifest-vert.webmanifest
+  Cache-Control: no-cache
+
 # Les icônes, elles, peuvent rester en cache longtemps.
 /icon-192.png
   Cache-Control: public, max-age=604800
@@ -43,4 +52,7 @@
   Cache-Control: public, max-age=604800
 
 /favicon.svg
+  Cache-Control: public, max-age=604800
+
+/icones/*
   Cache-Control: public, max-age=604800
