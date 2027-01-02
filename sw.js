@@ -6,7 +6,8 @@
    immédiatement, sans vider quoi que ce soit à la main, tout
    en gardant l'application utilisable hors ligne.
    ============================================================ */
-const CACHE = "taf-majin-v33";
+const CACHE = "taf-majin-v34";
+const PARTAGE = "taf-partage";      // contenu reçu du menu « Partager », en attente d'être rangé
 
 /* Ressources figées : elles ne changent qu'en cas de refonte visuelle. */
 const STATIC = [
@@ -31,10 +32,24 @@ self.addEventListener("install", e => {
 self.addEventListener("activate", e => {
   e.waitUntil(
     caches.keys()
-      .then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
+      .then(keys => Promise.all(keys.filter(k => k !== CACHE && k !== PARTAGE).map(k => caches.delete(k))))
       .then(() => self.clients.claim())    // et contrôle les onglets déjà ouverts
   );
 });
+
+/* Menu « Partager » d'Android : rien ne part sur le réseau, l'application lit ce cache puis l'efface. */
+async function recevoirPartage(req) {
+  try {
+    const f = await req.formData(), txt = k => String(f.get(k) || "");
+    const images = f.getAll("images").filter(x => x instanceof File && x.size && x.type.startsWith("image/")).slice(0, 20);
+    await caches.delete(PARTAGE);
+    const c = await caches.open(PARTAGE);
+    await Promise.all(images.map((x, i) => c.put("/__partage/image-" + i, new Response(x, { headers:{ "Content-Type":x.type } }))));
+    await c.put("/__partage/meta", new Response(JSON.stringify({ title:txt("title"), text:txt("text"), url:txt("url"),
+      images:images.map(x => ({ nom:x.name, type:x.type })) })));
+  } catch (e) { /* l'application dira que rien n'a pu être lu */ }
+  return Response.redirect("./?partage=1", 303);
+}
 
 const isCode = path =>
   path === "/" ||
@@ -47,6 +62,10 @@ self.addEventListener("fetch", e => {
   const req = e.request;
   const u = new URL(req.url);
 
+  if (req.method === "POST" && u.origin === location.origin && u.pathname.endsWith("/partage")) {
+    e.respondWith(recevoirPartage(req));
+    return;
+  }
   if (req.method !== "GET" || u.origin !== location.origin) return;
   if (u.pathname.startsWith("/api/")) return;              // jamais de cache sur l'API
 

@@ -7,6 +7,19 @@ des fichiers statiques déposés à la racine, prêts pour Cloudflare Pages.
 
 ---
 
+## Nouveautés — sélection multiple, partage Android (janvier 2027, v34)
+
+- **Sélection multiple** : le bouton à droite des vues, dans la liste, permet de cocher plusieurs tâches, puis de changer d'un coup
+  leur statut, leur échéance ou leurs tags. *Maj + clic* coche une série. Chaque changement s'annule en une fois (*Annuler* ou
+  Ctrl+Z). Une échéance repoussée compte comme un report, et le décalage des jalons est proposé.
+- **Partager vers TAF** (Android, application installée depuis Chrome) : un lien, un texte ou des images envoyés depuis le menu
+  *Partager* deviennent une nouvelle tâche ou s'ajoutent à une tâche existante. Rien ne passe par un serveur à cette étape.
+  Si TAF est déjà installé, Android peut mettre un ou deux jours à afficher TAF dans ce menu. iPhone et iPad ne proposent pas
+  cette possibilité aux applications web.
+
+Fichiers modifiés : `app.js`, `index.html`, `styles.css`, `sw.js` (cache v34), `manifest.webmanifest`, `manifest-jaune.webmanifest`,
+`manifest-rouge.webmanifest`, `manifest-vert.webmanifest`, `README.md`. Aucune donnée à migrer.
+
 ## Nouveautés — agenda, Ctrl+Z, filtres favoris (janvier 2027, v33)
 
 - **Vers mon agenda** (*Exporter et imprimer*) : un fichier `.ics` avec les échéances et les jalons à venir, sur la journée

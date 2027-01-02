@@ -1680,6 +1680,12 @@ body:has(.fr-row.is-moving){cursor:grabbing;user-select:none}
   #view-taches .filters .fsel{flex:0 1 130px;min-width:0;width:130px;font-size:13px;text-overflow:ellipsis}
   #view-taches .filters .ibtn{flex:none}
 }
+@media(min-width:1080px) and (max-width:1200px){
+  #view-taches .filters{gap:6px}
+  #view-taches .filters .seg{padding-left:6px;padding-right:6px}
+  #view-taches .filters #seg-statut .cnt{display:none}      /* la place va aux listes, pour que leur nom reste lisible */
+  #view-taches .filters .fsel{padding-left:8px}
+}
 @media(min-width:721px){
   .toast-stack{left:24px;transform:none;width:min(400px,calc(100% - 48px))}
   .toast{padding:10px 14px}
@@ -1804,3 +1810,39 @@ body[data-vue="jour"] .table-scroll,body[data-vue="jour"] .hint,body[data-vue="j
 .aide-liste dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:6px 12px;font-size:14px;line-height:20px}
 .aide-liste dt{white-space:nowrap}
 .aide-liste dd{margin:0;color:var(--text-2)}
+
+/* ============ v34 : sélection multiple, partage ============ */
+.ibtn[aria-pressed=true]{background:var(--strong);color:var(--bg);border-color:var(--strong)}
+.sel-box{width:22px;height:22px;margin:0;display:block;accent-color:var(--brand)}
+.pic-table tr.row.is-sel td{background:var(--hover)}
+body.is-selection .pic-table tr.row{cursor:pointer}
+.sel-barre{position:fixed;left:0;right:0;bottom:0;z-index:35;background:var(--sheet);color:var(--text);border-top:3px solid var(--brand);
+  padding:12px 24px calc(12px + env(safe-area-inset-bottom));display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:10px 24px;box-shadow:var(--shadow)}
+.sel-barre[hidden]{display:none}
+.sel-tete{display:flex;align-items:center;gap:16px;font-size:14px}
+.sel-tete #sel-fin{order:3}
+.sel-barre .primary-btn,.sel-barre .ghost-btn{height:40px;padding:0 14px;font-size:14px;white-space:nowrap}
+.sel-barre fieldset{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;border:0;margin:0;padding:0;min-width:0}
+.sel-barre fieldset:disabled{opacity:.5}
+.sel-duo{display:inline-flex}
+.sel-duo input{height:40px;width:140px;border:1px solid var(--field);border-right:0;padding:0 10px;background:var(--input-bg);color:var(--text);font-size:14px;min-width:0}
+body.is-selection .app-main{padding-bottom:calc(var(--sel-h,160px) + 40px)}
+body.is-selection .toast-stack{bottom:calc(var(--sel-h,160px) + 12px)}
+@media(max-width:720px){
+  #btn-selection{order:-1}
+  body.is-selection #btn-new{display:none}
+  .sel-barre{padding:10px 16px calc(10px + env(safe-area-inset-bottom))}
+  .sel-tete{width:100%;justify-content:space-between;gap:10px}
+  .sel-barre fieldset{width:100%;display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .sel-barre fieldset > .fsel{width:100%;min-width:0;grid-row:1}
+  .sel-duo{grid-column:1 / -1}
+  .sel-duo input{flex:1}
+  .sel-duo .ghost-btn{width:140px}
+}
+.partage{width:min(480px,calc(100vw - 24px))}
+.partage-corps{display:flex;flex-direction:column;gap:12px;padding:16px 24px 24px}
+.partage-corps ul{list-style:none;margin:0 0 8px;padding:0 0 0 12px;border-left:3px solid var(--brand);display:flex;flex-direction:column;gap:6px;font-size:15px;line-height:20px;overflow-wrap:anywhere}
+.partage-corps small{display:block;color:var(--text-2);font-size:13px}
+.partage-corps label{font-size:14px;font-weight:700}
+.partage-corps select{height:44px;border:1px solid var(--field);padding:0 10px;background:var(--input-bg);color:var(--text);font-size:16px;width:100%}
+.partage-pied{display:flex;justify-content:flex-end;gap:12px;margin-top:8px}
