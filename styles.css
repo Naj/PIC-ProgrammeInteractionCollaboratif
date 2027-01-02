@@ -1824,6 +1824,9 @@ body.is-selection .pic-table tr.row{cursor:pointer}
 .sel-barre .primary-btn,.sel-barre .ghost-btn{height:40px;padding:0 14px;font-size:14px;white-space:nowrap}
 .sel-barre fieldset{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;border:0;margin:0;padding:0;min-width:0}
 .sel-barre fieldset:disabled{opacity:.5}
+.sel-gestes{display:flex;gap:8px}
+.sel-gestes .ghost-btn:disabled{opacity:.5}
+#sel-plus{display:none}
 .sel-duo{display:inline-flex}
 .sel-duo input{height:40px;width:140px;border:1px solid var(--field);border-right:0;padding:0 10px;background:var(--input-bg);color:var(--text);font-size:14px;min-width:0}
 body.is-selection .app-main{padding-bottom:calc(var(--sel-h,160px) + 40px)}
@@ -1838,6 +1841,11 @@ body.is-selection .toast-stack{bottom:calc(var(--sel-h,160px) + 12px)}
   .sel-duo{grid-column:1 / -1}
   .sel-duo input{flex:1}
   .sel-duo .ghost-btn{width:140px}
+  .sel-gestes{width:100%}
+  .sel-gestes .ghost-btn{flex:1}
+  #sel-plus{display:inline-flex;align-items:center;justify-content:center}
+  #sel-plus[aria-expanded=true]{background:var(--strong);color:var(--bg)}
+  .sel-barre:not(.is-plus) .sel-duo{display:none}
 }
 .partage{width:min(480px,calc(100vw - 24px))}
 .partage-corps{display:flex;flex-direction:column;gap:12px;padding:16px 24px 24px}
@@ -1846,3 +1854,11 @@ body.is-selection .toast-stack{bottom:calc(var(--sel-h,160px) + 12px)}
 .partage-corps label{font-size:14px;font-weight:700}
 .partage-corps select{height:44px;border:1px solid var(--field);padding:0 10px;background:var(--input-bg);color:var(--text);font-size:16px;width:100%}
 .partage-pied{display:flex;justify-content:flex-end;gap:12px;margin-top:8px}
+
+/* ============ v35 : bilan de l'année ============ */
+.pd-kpi .pd-avant{color:#000000;font-weight:700}
+.pd-mois{margin-bottom:10pt}
+.pd-vduo{flex:1;height:100%;display:flex;gap:1pt}
+.pd-grid2.pd-moitie{grid-template-columns:1fr 1fr;margin-bottom:12pt}
+.pv-mois{display:flex;align-items:flex-end;gap:3px;height:36px;border-bottom:1px solid #000000;margin:6px 0}
+.pv-mois i{flex:1;background:var(--brand)}

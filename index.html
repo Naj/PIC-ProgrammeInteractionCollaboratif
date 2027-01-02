@@ -103,13 +103,20 @@
         <button type="button" class="link-btn" id="sel-tout"></button>
         <button type="button" class="primary-btn" id="sel-fin">Terminé</button>
       </div>
+      <div class="sel-gestes" role="group" aria-label="Archiver ou supprimer">
+        <button type="button" class="ghost-btn" id="sel-archiver">Archiver</button>
+        <button type="button" class="ghost-btn" id="sel-supprimer">Supprimer</button>
+        <button type="button" class="ghost-btn" id="sel-plus" aria-expanded="false" aria-controls="sel-actions">Plus</button>
+      </div>
       <fieldset id="sel-actions">
         <legend class="sr-only">Modifier les tâches sélectionnées</legend>
         <select class="fsel" id="sel-statut" aria-label="Changer le statut"><option value="">Changer le statut</option></select>
         <span class="sel-duo"><input type="date" id="sel-date" aria-label="Nouvelle échéance"><button type="button" class="ghost-btn" id="sel-date-ok">Fixer l'échéance</button></span>
         <span class="sel-duo"><input type="text" id="sel-tag-plus" list="sel-tags" placeholder="Tag" aria-label="Tag à ajouter" autocomplete="off"><button type="button" class="ghost-btn" id="sel-tag-ok">Ajouter le tag</button></span>
         <select class="fsel" id="sel-tag-moins" aria-label="Retirer un tag"></select>
+        <span class="sel-duo"><input type="text" id="sel-collab" list="sel-collabs" placeholder="Avec qui" aria-label="Nouvelle collaboration" autocomplete="off"><button type="button" class="ghost-btn" id="sel-collab-ok">Confier</button></span>
         <datalist id="sel-tags"></datalist>
+        <datalist id="sel-collabs"></datalist>
       </fieldset>
     </section>
 
@@ -182,6 +189,7 @@
       </div>
       <div class="page-head-actions">
         <button class="ghost-btn" id="btn-bilan">Bilan de la semaine</button>
+        <button class="ghost-btn" id="btn-annee">Bilan de l'année</button>
         <button class="ghost-btn" id="btn-print-bord">Exporter PDF</button>
       </div>
     </div>
@@ -426,6 +434,7 @@
           <option value="q-current">Trimestre en cours</option>
           <option value="q-prev">Trimestre précédent</option>
           <option value="year">Année en cours</option>
+          <option value="year-prev">Année précédente</option>
           <option value="all">Depuis le début</option>
         </select>
         <button class="primary-btn" id="synth-print">Imprimer</button>

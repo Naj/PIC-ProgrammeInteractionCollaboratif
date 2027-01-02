@@ -7,6 +7,18 @@ des fichiers statiques déposés à la racine, prêts pour Cloudflare Pages.
 
 ---
 
+## Nouveautés — bilan de l'année, archiver ou supprimer plusieurs tâches (janvier 2027, v35)
+
+- **Bilan de l'année** (*Exporter et imprimer*, ou le bouton du tableau de bord) : tâches terminées et créées, part terminée à
+  l'heure, délai moyen, REX, jalons, graphique mois par mois, principales collaborations et principaux tags, comparés à l'année
+  d'avant. Les REX des huit tâches les plus difficiles, et des lignes à remplir. En janvier et février, l'année
+  qui vient de finir est proposée d'office. La *Synthèse REX* propose aussi *Année précédente*.
+- **Sélection multiple** : *Archiver*, *Supprimer* et *Confier* (changer la collaboration) s'ajoutent à la barre. Une tâche
+  récurrente archivée ainsi est replanifiée comme d'habitude. Les tâches supprimées passent par la corbeille. Tout s'annule en
+  une fois. Sur téléphone, *Plus* affiche l'échéance, le tag et la collaboration.
+
+Fichiers modifiés : `app.js`, `index.html`, `styles.css`, `sw.js` (cache v35), `README.md`. Aucune donnée à migrer.
+
 ## Nouveautés — sélection multiple, partage Android (janvier 2027, v34)
 
 - **Sélection multiple** : le bouton à droite des vues, dans la liste, permet de cocher plusieurs tâches, puis de changer d'un coup
