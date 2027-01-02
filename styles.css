@@ -984,7 +984,7 @@ body.intro-open{overflow:hidden}
   position:absolute;margin:0;transform:translateY(46px);
   font-size:clamp(15px,3.1vw,27px);font-weight:700;text-transform:uppercase;
   letter-spacing:.04em;color:var(--o-white);text-align:center;
-  white-space:nowrap;overflow:hidden;
+  white-space:nowrap;overflow:hidden;line-height:1.5;   /* laisse la place à l'accent du « À » */
 }
 .intro-title span{
   display:inline-block;
