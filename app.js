@@ -49,6 +49,10 @@ const DEFAULT_SETTINGS = {
   calArchives:false,     // calendrier : afficher les tâches archivées
   friseArchives:false,   // frise : afficher les tâches archivées
   friseCharge:true,      // frise : ligne de charge (tâches ouvertes par semaine)
+  feries:true,           // jours fériés au calendrier et sur la frise
+  alsace:false,          // Alsace-Moselle : Vendredi saint et 26 décembre en plus
+  conges:[],             // [{ id, du, au, nom }]
+  congesLe:"",           // date du dernier changement des trois réglages ci-dessus, pour la synchronisation
   couleursLe:"",         // date du choix, pour la synchronisation
   couleurs:"orange",     // orange | jaune | rouge | vert — toujours avec le noir
   cfgSection:"apparence", // section des réglages ouverte en dernier
@@ -513,6 +517,58 @@ const archived = () => live().filter(t => t.archived);
 const touch    = t => { t.updatedAt = new Date().toISOString(); };
 function touchMeta() { data.metaUpdatedAt = new Date().toISOString(); }
 
+/* ---------- Jours fériés et congés ---------- */
+const feriesCache = {};
+function feriesDe(annee) {
+  const cle = annee + (data.settings.alsace ? "a" : "");
+  if (feriesCache[cle]) return feriesCache[cle];
+  /* Dimanche de Pâques, calendrier grégorien (algorithme de Meeus) */
+  const a = annee % 19, b = Math.floor(annee / 100), c = annee % 100, d = Math.floor(b / 4), e = b % 4;
+  const g = Math.floor((8 * b + 13) / 25), h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 19 * l) / 433);
+  const mois = Math.floor((h + l - 7 * m + 90) / 25), jour = (h + l - 7 * m + 33 * mois + 19) % 32;
+  const paques = isoLocal(new Date(annee, mois - 1, jour)), f = {};
+  [["01-01", "Jour de l'an"], ["05-01", "Fête du Travail"], ["05-08", "Victoire 1945"], ["07-14", "Fête nationale"], ["08-15", "Assomption"],
+    ["11-01", "Toussaint"], ["11-11", "Armistice 1918"], ["12-25", "Noël"]].forEach(([j, nom]) => { f[annee + "-" + j] = nom; });
+  [[1, "Lundi de Pâques"], [39, "Ascension"], [50, "Lundi de Pentecôte"]].forEach(([n, nom]) => { const j = ajoutJours(paques, n); f[j] = f[j] ? f[j] + ", " + nom : nom; });
+  if (data.settings.alsace) { f[ajoutJours(paques, -2)] = "Vendredi saint"; f[annee + "-12-26"] = "Saint-Étienne"; }
+  return feriesCache[cle] = f;
+}
+/* Jour férié ou de congé : { k, nom }, sinon null. Les week-ends n'en font pas partie. */
+function jourOff(iso) {
+  if (!/^\d{4}-\d\d-\d\d$/.test(iso || "")) return null;
+  const f = data.settings.feries !== false && feriesDe(Number(iso.slice(0, 4)))[iso];
+  if (f) return { k:"ferie", nom:f };
+  const c = (data.settings.conges || []).find(c => iso >= c.du && iso <= c.au);
+  return c ? { k:"conge", nom:c.nom || "Congés" } : null;
+}
+const travaille = iso => { const j = dateDe(iso).getDay(); return j > 0 && j < 6 && !jourOff(iso); };
+/* Jour travaillé le plus proche, en avant (1) ou en arrière (-1) ; "" au-delà d'un an */
+function jourTravaille(iso, pas) {
+  for (let i = 0; i < 366; i++) { if (travaille(iso)) return iso; iso = ajoutJours(iso, pas); }
+  return "";
+}
+/* Jours non travaillés qui se suivent, réunis en plages, pour les deux frises */
+function plagesOff(min, max) {
+  const l = [];
+  for (let iso = min; iso <= max; iso = ajoutJours(iso, 1)) {
+    if (!jourOff(iso)) continue;
+    const d = l[l.length - 1];
+    if (d && ajoutJours(d.au, 1) === iso) d.au = iso; else l.push({ du:iso, au:iso });
+  }
+  return l;
+}
+/* « (férié : Noël) » à la suite d'une date, sinon rien */
+function mentionOff(iso) {
+  const o = jourOff(iso);
+  return o ? ` (${o.k === "ferie" ? "férié : " + o.nom : o.nom === "Congés" ? "pendant vos congés" : "congés : " + o.nom})` : "";
+}
+/* Où mettre une échéance qui tombe un jour non travaillé : la veille travaillée, ou après si elle est déjà passée */
+function autreJour(iso) {
+  const today = todayISO(), avant = jourTravaille(iso, -1);
+  return avant && avant >= today ? ["Avancer", avant] : ["Reporter", jourTravaille(iso, 1)];
+}
+
 /* ---------- Statut d'échéance ---------- */
 function statusOf(t) {
   if (t.archived) return { cls:"st-done", label:"Archivée" };
@@ -770,7 +826,7 @@ function wireSelection() {
       const a = t.echeance; avant.set(t.id, a);
       t.echeance = iso; t.notifiedFor = undefined; compterReport(t, a);
       return true;
-    }, `échéance le ${frDate(iso)}`, l => suiteJalons(l.map(t => ({ id:t.id, de:avant.get(t.id), vers:iso }))));
+    }, `échéance le ${frDate(iso)}${mentionOff(iso)}`, l => suiteJalons(l.map(t => ({ id:t.id, de:avant.get(t.id), vers:iso }))));
     $("#sel-date").value = "";
   };
   const ajouter = () => {
@@ -1142,7 +1198,10 @@ function openEditorFor(id, key) {
       if (key === "echeance") compterReport(task, avant);
       touch(task);
       save(); queueSync();
-      if (key === "echeance") proposerJalons(id, avant);
+      if (key === "echeance" && !proposerJalons(id, avant) && v >= todayISO() && jourOff(v)) {
+        const [mot, iso] = autreJour(v);
+        toast(`« ${task.sujet || "Tâche"} » : échéance le ${frDate(v)}${mentionOff(v)}.`, "", iso && `${mot} au ${frDate(iso).slice(0, 5)}`, () => deplacerEcheance(id, iso));
+      }
     }
     const target = moveNext ? nextCell(id, key) : null;
     renderTable();
@@ -1334,8 +1393,7 @@ function repartirEcheances(fin, n) {
   const today = todayISO(), jours = fin ? ecartJours(today, fin) : 0;
   return Array.from({ length:n }, (_, i) => {
     if (i === n - 1 || jours < 1) return fin || "";
-    const d = ajoutJours(today, Math.max(1, Math.round(jours * (i + 1) / n))), j = dateDe(d).getDay();
-    const v = j === 6 ? ajoutJours(d, -1) : j === 0 ? ajoutJours(d, -2) : d;
+    const d = ajoutJours(today, Math.max(1, Math.round(jours * (i + 1) / n))), v = jourTravaille(d, -1);
     return v > today ? v : d;
   });
 }
@@ -1447,7 +1505,7 @@ function archiveTask(id, sourceEl, depuis) {
   const finish = () => {
     const next = clore(t);
     const suite = next && { id:next.id, le:next.updatedAt };
-    if (next) toast(`Tâche récurrente replanifiée au ${frDate(next.echeance)}.`, "ok");
+    if (next) toast(`Tâche récurrente replanifiée au ${frDate(next.echeance)}${mentionOff(next.echeance)}.`, "ok");
     save(); queueSync();
     renderTable(); renderArchives(); renderBoard();
     const action = lastUndo = { type:"archive", id, suite };
@@ -1756,11 +1814,23 @@ function sheetField(t, c, half) {
   if (c.key === "rex") f.placeholder = "Ce qui a marché, ce qu'on refait, ce qu'on évite la prochaine fois.";
 
   let badge = null;
+  const off = el("p", { class:"off-note", role:"status", hidden:"" });
+  const majOff = () => {
+    const o = !t.archived && f.value >= todayISO() && jourOff(f.value);
+    off.hidden = !o; off.textContent = "";
+    if (!o) return;
+    const [mot, iso] = autreJour(f.value);
+    off.append((o.k === "ferie" ? "Jour férié : " + o.nom : o.nom === "Congés" ? "Pendant vos congés" : "Congés : " + o.nom) + ". ");
+    if (!iso) return;
+    const b = el("button", { type:"button", class:"link-btn" }, `${mot} au ${dateLongue(iso).replace(/ \d{4}$/, "")}`);
+    b.addEventListener("click", () => { f.value = iso; f.dispatchEvent(new Event("input")); f.dispatchEvent(new Event("change")); f.focus(); });
+    off.appendChild(b);
+  };
   if (c.key === "echeance") {
     const line = el("div", { class:"field-inline" });
     badge = el("span");
     line.append(f, badge);
-    wrap.appendChild(line);
+    wrap.append(line, off);
   } else wrap.appendChild(f);
 
   /* Même nom écrit autrement : on le signale, sans corriger d'office */
@@ -1785,6 +1855,7 @@ function sheetField(t, c, half) {
     const r = relOf(f.value);
     badge.className = r ? r.cls : "";
     badge.textContent = r ? r.label : "";
+    majOff();
   };
   majBadge();
   f.addEventListener("input", () => {
@@ -1920,7 +1991,9 @@ function buildSheetJalons(t, body) {
       const maj = () => {
         const r = j.fait ? null : relOf(j.date);
         rel.className = r ? r.cls : "jal-ok";
-        rel.textContent = r ? (r.k === "late" ? "date passée" : r.label) : "atteint";
+        const o = r && r.k !== "late" && jourOff(j.date);
+        rel.textContent = r ? (r.k === "late" ? "date passée" : r.label + (o ? (o.k === "ferie" ? " · férié" : " · congés") : "")) : "atteint";
+        rel.title = o ? o.nom : "";
       };
       maj();
       ck.addEventListener("change", () => { j.fait = ck.checked; li.classList.toggle("is-fait", j.fait); change(); maj(); });
@@ -2743,9 +2816,9 @@ function buildPrintCalendrier(opts) {
     for (let i = 0; i < 7; i++) {
       const iso = ajoutJours(debut, w * 7 + i);
       const items = parJour[iso] || [];
-      const cls = [iso.slice(0, 7) !== mois ? "is-other" : "", i > 4 ? "is-we" : "", iso === today ? "is-today" : ""].filter(Boolean).join(" ");
-      const MAX = 5;
-      corps += `<td class="${cls}" style="height:${H}px"><span class="pd-dnum">${dateDe(iso).getDate()}</span>${
+      const off = jourOff(iso), cls = [iso.slice(0, 7) !== mois ? "is-other" : "", i > 4 ? "is-we" : "", iso === today ? "is-today" : "", off ? "is-off" : ""].filter(Boolean).join(" ");
+      const MAX = off ? 4 : 5;
+      corps += `<td class="${cls}" style="height:${H}px"><span class="pd-dnum">${dateDe(iso).getDate()}</span>${off ? `<span class="pd-off">${esc(off.nom)}</span>` : ""}${
         items.slice(0, MAX).map(it => it.j
           ? `<div class="pd-ev is-jalon${it.j.fait ? " is-fait" : ""}"><i></i>${esc(it.j.titre)} · ${esc(it.t.sujet || "Sans sujet")}</div>`
           : `<div class="pd-ev${it.arch ? " is-arch" : ""}${!it.arch && iso < today ? " is-late" : ""}" style="--c:${it.arch ? PCOUL.archivee : PCOUL[it.t.statut || "en-cours"]}">${esc(it.t.sujet || "Sans sujet")}</div>`).join("")}${
@@ -2857,6 +2930,8 @@ function buildPrintFrise(opts) {
       if (PX * 7 >= 22) semaines += `<span class="pf-sem" style="left:${px(l)}">${dateDe(iso).getDate()}</span>`;
     }
   }
+  const offs = plagesOff(min, max);
+  offs.forEach(p => { grille += `<b class="pf-off" style="left:${px(x(p.du))};width:${px(x(p.au) + PX - x(p.du))}"></b>`; });
   const tx = today >= min && today <= max ? x(today) + PX / 2 : null;
   if (tx != null) grille += `<i class="pf-l-auj" style="left:${px(tx)}"></i>`;
 
@@ -2919,6 +2994,7 @@ function buildPrintFrise(opts) {
       `<span><i class="pf-k-bar"></i>De la création à l'échéance</span><span><i class="pf-k-ech"></i>Échéance</span>` +
       (aJalons ? `<span><i class="pf-k-jal"></i>Jalon</span><span><i class="pf-k-jal is-fait"></i>Jalon atteint</span>` : "") +
       `<span><i class="pf-k-retard"></i>Retard</span><span><i class="pf-k-sans"></i>Sans échéance (jusqu'à aujourd'hui)</span>` +
+      (offs.length ? `<span><i class="pf-k-off"></i>Férié ou congés</span>` : "") +
       `<span><i class="pf-k-auj"></i>Aujourd'hui</span></div>` +
     P.foot("Frise chronologique · " + per) + `</div>`;
   fitToPage(area);
@@ -3113,6 +3189,7 @@ function majEtatsCfg() {
     apparence: COULEURS[s.couleurs] || COULEURS.orange,
     colonnes: `${visCols().length} sur ${cols().length}`,
     rappels: s.reminders ? "Activés" : "Coupés",
+    conges: [s.feries !== false ? "Fériés" : "", (s.conges || []).length ? P.s(s.conges.length, "période") : ""].filter(Boolean).join(" · ") || "Masqués",
     synchro: data.sync.enabled ? "Activée" : "Sur cet appareil",
     modeles: String(modeles().length || ""),
     partage: data.sync.shareToken ? "Lien actif" : "",
@@ -3157,12 +3234,66 @@ function openCfg(section) {
   renderDoublons();
   renderModeles();
   renderCorbeille();
+  renderConges();
   majEtatsCfg();
   updateNotifState();
   const bytes = new Blob([JSON.stringify(data)]).size;
   $("#storage-state").textContent = `${live().length} tâche(s) · ${(bytes / 1024).toFixed(1)} Ko dans ce navigateur.`;
   $("#cfg-backdrop").hidden = false;
   document.body.style.overflow = "hidden";
+}
+/* ---------- Réglages : jours fériés et congés ---------- */
+function changerConges(modifier) {
+  modifier(data.settings);
+  data.settings.congesLe = new Date().toISOString();
+  touchMeta(); save(); queueSync(); renderView(); renderConges(); majEtatsCfg();
+}
+function renderConges() {
+  const s = data.settings, ul = $("#conges-liste"), today = todayISO();
+  $("#cfg-feries").checked = s.feries !== false;
+  $("#cfg-alsace").checked = !!s.alsace;
+  $("#cfg-alsace").disabled = s.feries === false;
+  ul.textContent = "";
+  (s.conges || []).forEach(c => {
+    const li = el("li", { class:"corb-l" + (c.au < today ? " is-passe" : "") }), d = el("div");
+    const quand = c.du === c.au ? "Le " + frDate(c.du) : `Du ${frDate(c.du)} au ${frDate(c.au)}`;
+    d.append(el("b", {}, c.nom || "Congés"), el("small", {}, quand));
+    const x = el("button", { type:"button", class:"note-x", title:"Retirer", "aria-label":`Retirer « ${c.nom || "Congés"} », ${quand}` }, "✕");
+    x.addEventListener("click", () => {
+      changerConges(s => { s.conges = s.conges.filter(y => y.id !== c.id); });
+      $("#conge-du").focus();
+      toast("Congés retirés.", "ok", "Annuler", () => changerConges(s => { s.conges = congesValides([...s.conges.filter(y => y.id !== c.id), c]); }));
+    });
+    li.append(d, x);
+    ul.appendChild(li);
+  });
+  /* Ce qui tombe un jour non travaillé, à partir d'aujourd'hui */
+  const l = actives().flatMap(t => [t.echeance, ...jalonsDe(t).filter(j => !j.fait).map(j => j.date)]).filter(d => d >= today && jourOff(d)).sort();
+  const p = $("#conges-effet");
+  p.hidden = !l.length; p.textContent = "";
+  if (!l.length) return;
+  p.append(`${P.s(l.length, "date")} ${l.length > 1 ? "tombent" : "tombe"} un jour férié ou pendant vos congés, échéances et jalons compris. `);
+  const v = el("button", { type:"button", class:"link-btn" }, "Voir au calendrier");
+  v.addEventListener("click", () => { closeCfg(); calMois = l[0].slice(0, 7); calJour = l[0]; setView("taches"); setVue("calendrier"); });
+  p.appendChild(v);
+}
+function ajouterConges() {
+  const du = $("#conge-du").value, au = $("#conge-au").value || du, err = $("#conge-err");
+  err.hidden = true;
+  if (!du) { $("#conge-du").focus(); return; }
+  if (au < du) { err.textContent = "La fin est avant le début."; err.hidden = false; $("#conge-au").focus(); return; }
+  const nom = $("#conge-nom").value.trim();
+  changerConges(s => { s.conges = congesValides([...(s.conges || []), { id:uid(), du, au, nom }]); });
+  ["#conge-du", "#conge-au", "#conge-nom"].forEach(x => { $(x).value = ""; });
+  $("#conge-au").removeAttribute("min");
+  $("#conge-du").focus();
+}
+function wireConges() {
+  $("#cfg-feries").addEventListener("change", e => changerConges(s => { s.feries = e.target.checked; }));
+  $("#cfg-alsace").addEventListener("change", e => changerConges(s => { s.alsace = e.target.checked; }));
+  $("#conge-du").addEventListener("change", e => { $("#conge-au").min = e.target.value; });
+  $("#conge-ok").addEventListener("click", ajouterConges);
+  ["#conge-du", "#conge-au", "#conge-nom"].forEach(x => $(x).addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); ajouterConges(); } }));
 }
 function renderSyncBlock() {
   const on = data.sync.enabled;
@@ -3925,6 +4056,7 @@ function settingsForSync() {
   const s = { reminders:data.settings.reminders, lead:data.settings.lead };
   if (data.settings.couleursLe) { s.couleurs = data.settings.couleurs; s.couleursLe = data.settings.couleursLe; }
   if (data.settings.favorisLe) { s.favoris = data.settings.favoris; s.favorisLe = data.settings.favorisLe; }
+  if (data.settings.congesLe) ["feries", "alsace", "conges", "congesLe"].forEach(k => { s[k] = data.settings[k]; });
   return s;
 }
 
@@ -3980,6 +4112,20 @@ function fusionnerCouleur(m) {
   return false;
 }
 /* Filtres favoris : même règle que la couleur, la liste la plus récente gagne */
+const congesValides = l => (Array.isArray(l) ? l : []).filter(c => c && /^\d{4}-\d\d-\d\d$/.test(c.du) && /^\d{4}-\d\d-\d\d$/.test(c.au) && c.du <= c.au)
+  .map(c => ({ id:String(c.id || uid()), du:c.du, au:c.au, nom:String(c.nom || "").slice(0, 40) })).sort((a, b) => a.du.localeCompare(b.du));
+function fusionnerConges(m) {
+  const d = data.settings, r = (m && m.settings) || {}, ici = d.congesLe || "", labas = String(r.congesLe || "");
+  if (labas > ici) {
+    d.conges = congesValides(r.conges); d.feries = r.feries !== false; d.alsace = r.alsace === true; d.congesLe = labas;
+    return true;
+  }
+  if (ici > labas) {
+    data.metaUpdatedAt = new Date(Math.max(Date.now(), new Date(data.metaUpdatedAt).getTime() + 1)).toISOString();
+    setTimeout(queueSync, 0);
+  }
+  return false;
+}
 function fusionnerFavoris(m) {
   const d = data.settings, r = (m && m.settings) || {}, ici = d.favorisLe || "", labas = String(r.favorisLe || "");
   if (Array.isArray(r.favoris) && labas > ici) {
@@ -4024,6 +4170,7 @@ function mergeRemote(payload) {
   }
   if (fusionnerCouleur(m)) changed = true;
   if (fusionnerFavoris(m)) changed = true;
+  if (fusionnerConges(m)) changed = true;
   return changed;
 }
 
@@ -4920,7 +5067,7 @@ function reporterTout(liste, iso) {
   liste.forEach(t => { const a = t.echeance; t.echeance = iso; t.notifiedFor = undefined; compterReport(t, a); touch(t); });
   const suite = () => { save(); queueSync(); renderView(); renderBoard(); };
   suite();
-  toast(`${P.s(liste.length, "tâche")} ${liste.length > 1 ? "reportées" : "reportée"} au ${frDate(iso)}.`, "ok", "Annuler", () => {
+  toast(`${P.s(liste.length, "tâche")} ${liste.length > 1 ? "reportées" : "reportée"} au ${frDate(iso)}${mentionOff(iso)}.`, "ok", "Annuler", () => {
     avant.forEach(a => {
       const t = data.tasks.find(x => x.id === a.id);
       if (t && !t.archived && t.echeance === iso) { t.echeance = a.echeance; t.reports = a.reports; touch(t); }
@@ -4931,7 +5078,8 @@ function reporterTout(liste, iso) {
 /* Échéance changée à la saisie, dans la liste ou dans la fiche : un message seulement s'il y a des jalons à décaler */
 function proposerJalons(id, de) {
   const t = data.tasks.find(x => x.id === id), suite = t && suiteJalons([{ id, de, vers:t.echeance }]);
-  if (suite) toast(`« ${t.sujet || "Tâche"} » : échéance le ${frDate(t.echeance)}.`, "ok", suite[0], suite[1]);
+  if (suite) toast(`« ${t.sujet || "Tâche"} » : échéance le ${frDate(t.echeance)}${mentionOff(t.echeance)}.`, "ok", suite[0], suite[1]);
+  return !!suite;
 }
 /* Changement d'échéance par glisser-déposer, avec annulation */
 function deplacerEcheance(id, iso) {
@@ -4940,7 +5088,7 @@ function deplacerEcheance(id, iso) {
   const avant = t.echeance || "", reports = t.reports;
   t.echeance = iso; t.notifiedFor = undefined; compterReport(t, avant);
   touch(t); save(); queueSync(); renderView(); renderBoard();
-  toast(`« ${t.sujet || "Tâche"} » : échéance le ${frDate(iso)}.`, "ok", "Annuler", () => {
+  toast(`« ${t.sujet || "Tâche"} » : échéance le ${frDate(iso)}${mentionOff(iso)}.`, "ok", "Annuler", () => {
     t.echeance = avant; t.reports = reports; touch(t); save(); queueSync(); renderView(); renderBoard();
   }, suiteJalons([{ id, de:avant, vers:iso }]));
 }
@@ -5024,7 +5172,7 @@ function decalerTache(id, jours) {
   t.jalons = (t.jalons || []).map(j => j.fait || !j.date ? j : { ...j, date: ajoutJours(j.date, jours) });
   t.notifiedFor = undefined;
   touch(t); save(); queueSync(); renderView(); renderBoard();
-  toast(`« ${t.sujet || "Tâche"} » décalée de ${jours > 0 ? "+" : ""}${jours} j : du ${frDate(t.date)} au ${frDate(t.echeance)}.`, "ok", "Annuler", () => {
+  toast(`« ${t.sujet || "Tâche"} » décalée de ${jours > 0 ? "+" : ""}${jours} j : du ${frDate(t.date)} au ${frDate(t.echeance)}${mentionOff(t.echeance)}.`, "ok", "Annuler", () => {
     t.date = avant.date; t.echeance = avant.echeance; t.jalons = avant.jalons; t.reports = avant.reports; touch(t); save(); queueSync(); renderView(); renderBoard();
   });
 }
@@ -5094,16 +5242,17 @@ function renderCalendrier() {
     for (let i = 0; i < 7; i++) {
       const iso = ajoutJours(debut, w * 7 + i);
       const items = parJour[iso] || [];
-      const autreMois = iso.slice(0, 7) !== calMois;
+      const autreMois = iso.slice(0, 7) !== calMois, off = jourOff(iso);
       const cell = el("div", {
-        class:"cal-day" + (autreMois ? " is-other" : "") + (i > 4 ? " is-we" : "") +
+        class:"cal-day" + (autreMois ? " is-other" : "") + (i > 4 ? " is-we" : "") + (off ? " is-off" : "") +
               (iso === today ? " is-today" : "") + (iso === calJour ? " is-sel" : "") + (iso < today ? " is-past" : ""),
         role:"gridcell", "data-day":iso, "aria-selected": String(iso === calJour)
       });
       const num = el("button", { type:"button", class:"cal-num", "data-sel":iso,
-        "aria-label":dateLongue(iso) + (items.length ? " · " + decompte(items) : ""),
+        "aria-label":dateLongue(iso) + (off ? " · " + off.nom : "") + (items.length ? " · " + decompte(items) : ""),
         title:"Double-clic : nouvelle tâche pour ce jour" }, String(dateDe(iso).getDate()));
       cell.appendChild(num);
+      if (off) cell.appendChild(el("span", { class:"cal-off", title:off.nom, "aria-hidden":"true" }, off.nom));
       const MAX = 3;
       items.slice(0, MAX).forEach(it => cell.appendChild(puceCalendrier(it, today)));
       if (items.length > MAX) {
@@ -5134,7 +5283,7 @@ function renderCalendrier() {
   const hjt = el("div");
   const itemsJour = parJour[calJour] || [];
   hjt.append(el("h3", { class:"ptitle", id:"cal-jour-t" }, dateLongue(calJour).replace(/^./, c => c.toUpperCase())),
-             el("p", { class:"psub" }, itemsJour.length ? decompte(itemsJour) : "Aucune tâche ce jour-là"));
+             el("p", { class:"psub" }, [(jourOff(calJour) || {}).nom, itemsJour.length ? decompte(itemsJour) : "Aucune tâche ce jour-là"].filter(Boolean).join(" · ")));
   hj.append(hjt, el("button", { type:"button", class:"ghost-btn", "data-cal":"new" }, "+ Tâche pour ce jour"));
   jour.appendChild(hj);
   const ul = el("ul", { class:"cal-list" });
@@ -5362,7 +5511,8 @@ function renderFrise() {
                   '<span><i class="fr-k is-sansdate"></i>Sans échéance</span>' +
                   '<span><i class="fr-k is-ech"></i>Échéance</span>' +
                   '<span><i class="fr-k is-jal"></i>Jalon</span>' +
-                  '<span><i class="fr-k is-jal is-fait"></i>Jalon atteint</span>';
+                  '<span><i class="fr-k is-jal is-fait"></i>Jalon atteint</span>' +
+                  (data.settings.feries !== false || (data.settings.conges || []).length ? '<span><i class="fr-k is-off"></i>Férié ou congés</span>' : "");
   bar.append(zg, el("button", { type:"button", class:"ghost-btn cal-auj", "data-frise":"today" }, "Aujourd'hui"),
              el("span", { class:"spacer" }), leg);
   box.appendChild(bar);
@@ -5407,6 +5557,8 @@ function renderFrise() {
       for (let i = 0; i < nbJ; i++) {
         const iso = ajoutJours(min, i), dd = dateDe(iso);
         const c = el("span", { class:"fr-tick" + (dd.getDay() === 0 || dd.getDay() === 6 ? " is-we" : "") + (iso === today ? " is-today" : "") }, String(dd.getDate()));
+        const o = jourOff(iso);
+        if (o) { c.classList.add("is-off"); c.title = o.nom; }
         c.style.left = (i * PX) + "px"; c.style.width = PX + "px";
         rSub.appendChild(c);
       }
@@ -5507,6 +5659,12 @@ function renderFrise() {
       row.append(lab, track);
       zone.appendChild(row);
     });
+  });
+
+  plagesOff(min, max).forEach(p => {
+    const b = el("div", { class:"fr-off", "aria-hidden":"true" });
+    b.style.left = (LABEL + x(p.du)) + "px"; b.style.width = (x(p.au) + PX - x(p.du)) + "px";
+    inner.appendChild(b);
   });
 
   /* Ligne d'aujourd'hui */
@@ -5794,7 +5952,7 @@ function renderJour() {
   box.innerHTML = "";
   const tete = el("div");
   tete.append(el("h2", { class:"jour-titre" }, dateLongue(todayISO()).replace(/^./, c => c.toUpperCase())),
-    el("p", { class:"psub" }, [P.s(j.auj.length, "échéance"), P.s(j.jalons.length, "jalon"), j.retards.length + " en retard"].join(" · ")));
+    el("p", { class:"psub" }, [(jourOff(todayISO()) || {}).nom, P.s(j.auj.length, "échéance"), P.s(j.jalons.length, "jalon"), j.retards.length + " en retard"].filter(Boolean).join(" · ")));
   box.appendChild(tete);
   const bilan = bilanAProposer();
   if (bilan) box.appendChild(carteSemaine(bilan));
@@ -5852,9 +6010,11 @@ function renderJour() {
 }
 /* Reports proposés : demain et lundi ; du vendredi au dimanche, lundi seulement */
 function reports() {
-  const today = todayISO(), j = dateDe(today).getDay();
-  const lundi = [ajoutJours(today, (8 - j) % 7 || 7), "Lundi"];
-  return j === 0 || j >= 5 ? [lundi] : [[ajoutJours(today, 1), "Demain"], lundi];
+  const today = todayISO(), j = dateDe(today).getDay(), demain = ajoutJours(today, 1), lundi = ajoutJours(today, (8 - j) % 7 || 7);
+  const nom = iso => iso === demain ? "Demain" : ecartJours(today, iso) <= 7 ? dateLongue(iso).split(" ")[0].replace(/^./, c => c.toUpperCase()) : "Le " + frDate(iso).slice(0, 5);
+  /* Un jour férié ou de congé laisse la place au jour travaillé suivant */
+  const l = (j === 0 || j >= 5 ? [lundi] : [demain, lundi]).map(d => jourTravaille(d, 1) || d);
+  return [...new Set(l)].map(iso => [iso, j === 0 && iso === lundi ? "Lundi" : nom(iso)]);
 }
 function ligneJour(t, retard) {
   const li = el("li", { class:"jour-l", "data-id":t.id });
@@ -6338,6 +6498,7 @@ function wire() {
 
   /* Synthèse REX */
   wireSuite();
+  wireConges();
   $("#btn-synth").addEventListener("click", openSynth);
   $("#btn-bilan").addEventListener("click", () => openExport("semaine"));
   $("#btn-annee").addEventListener("click", () => openExport("annee"));

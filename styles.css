@@ -1896,3 +1896,26 @@ body.is-selection .rex-todo button{display:none}
 .suite-pied button{min-width:120px}
 .suite .sheet-head{align-items:center;padding-left:24px;padding-right:24px}
 @media(max-width:720px){.suite .sheet-head,.suite-corps,.suite-pied{padding-left:16px;padding-right:16px}}
+
+/* ============ v38 : jours fériés et congés ============ */
+.off-note{margin:4px 0 0;font-size:13px;line-height:18px;padding-left:10px;border-left:3px solid var(--signal)}
+.off-note[hidden]{display:none}
+.off-note .link-btn{font-size:13px;line-height:18px}
+.cal-day.is-off{background:repeating-linear-gradient(135deg,var(--bg-soft) 0 6px,var(--hover) 6px 12px)}
+.cal-day.is-off.is-over{background:var(--o-yellow-l)}
+:root[data-theme="dark"] .cal-day.is-off.is-over{background:#3A3000}
+.cal-off{font-size:11px;line-height:14px;font-weight:700;color:var(--text-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cal-day.is-other .cal-off{opacity:.6}
+.fr-tick.is-off{background:var(--line);font-weight:700;color:var(--text)}
+.fr-off{position:absolute;top:0;bottom:0;background:var(--text);opacity:.1;z-index:1;pointer-events:none}
+.pd-cal td.is-off{background:#EDEDED}
+.pd-off{font-size:6.5pt;font-weight:700;color:#595959;margin-left:3pt}
+.pf-off{position:absolute;top:0;bottom:0;background:#E6E6E6}
+.pf-k-off{background:#E6E6E6}
+.conge-form{display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:end}
+.conge-form label{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:700;min-width:0}
+.conge-form input{height:40px;border:1px solid var(--field);padding:0 10px;background:var(--input-bg);color:var(--text);font-size:15px;min-width:0;width:100%}
+#conges-liste:empty{display:none}
+#conges-liste .is-passe{opacity:.6}
+@media(max-width:720px){.cal-off{display:none}}
+.fr-k.is-off{background:var(--line);width:10px;height:14px}

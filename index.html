@@ -353,6 +353,24 @@
         </div>
         </div>
       </details>
+      <details class="cfg-block" name="reglages" data-cfg="conges">
+        <summary><h3>Jours fériés et congés</h3><span class="cfg-etat"></span></summary>
+        <div class="cfg-corps">
+        <label class="switch-row"><input type="checkbox" id="cfg-feries"><span>Afficher les jours fériés français</span></label>
+        <label class="switch-row"><input type="checkbox" id="cfg-alsace"><span>Ajouter ceux d'Alsace-Moselle</span></label>
+        <h4 class="cfg-sub">Mes congés</h4>
+        <ul class="corb" id="conges-liste"></ul>
+        <div class="conge-form">
+          <label>Premier jour<input type="date" id="conge-du"></label>
+          <label>Dernier jour<input type="date" id="conge-au"></label>
+          <label class="conge-nom">Nom, si utile<input type="text" id="conge-nom" maxlength="40" placeholder="Congés" autocomplete="off"></label>
+          <button type="button" class="ghost-btn" id="conge-ok">Ajouter</button>
+        </div>
+        <p class="off-note" id="conge-err" role="alert" hidden></p>
+        <p class="off-note" id="conges-effet" hidden></p>
+        <p class="cfg-note">Visibles au calendrier, sur la frise et à l'impression. Partagés entre vos appareils synchronisés, jamais avec un lien de partage.</p>
+        </div>
+      </details>
       <details class="cfg-block" name="reglages" data-cfg="synchro">
         <summary><h3>Synchronisation</h3><span class="cfg-etat"></span></summary>
         <div class="cfg-corps">
