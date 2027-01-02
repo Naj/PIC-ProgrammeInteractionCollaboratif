@@ -11,7 +11,9 @@ des fichiers statiques déposés à la racine, prêts pour Cloudflare Pages.
 
 Le bouton **Passer** réagissait au clic mais restait invisible pendant l'ouverture animée, tout comme
 **Activer le son** et le sigle **TAF** du carré orange. Une animation commune avait été perdue lors de la
-refonte d'octobre 2026 ; elle est rétablie. Fichiers modifiés : `styles.css`, `sw.js` (cache v20), `README.md`.
+refonte d'octobre 2026 ; elle est rétablie. Quand l'appareil demande de
+réduire les animations, l'image fixe d'ouverture n'empile plus ses textes sur le logo.
+Fichiers modifiés : `styles.css`, `sw.js` (cache v20), `README.md`.
 
 ## Nouveautés — jalons, statut par glisser-déposer, ligne de charge (janvier 2027)
 

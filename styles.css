@@ -1061,7 +1061,8 @@ body.intro-open{overflow:hidden}
 .intro.is-reduced .intro-title span,
 .intro.is-reduced .intro-words li,
 .intro.is-reduced .intro-majin{animation:none;opacity:1;clip-path:none;transform:none}
-.intro.is-reduced .intro-stage{gap:16px;display:flex;flex-direction:column;justify-content:center}
+.intro.is-reduced .intro-stage{gap:16px;display:flex;flex-direction:column;justify-content:center;align-items:center}
+.intro.is-reduced .intro-stage > *{position:relative;transform:none;flex:none}
 
 @media(max-width:720px){
   .intro-mark-sq{width:96px;height:96px}
